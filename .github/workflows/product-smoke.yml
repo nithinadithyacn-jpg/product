@@ -11,11 +11,24 @@ on:
       - 'extensions/product-ai/**'
       - '.github/workflows/product-smoke.yml'
 
+concurrency:
+  group: product-smoke-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   smoke:
     runs-on: ubuntu-latest
     timeout-minutes: 120
     steps:
+      - name: Add swap space (the compile needs more memory than the runner has)
+        run: |
+          sudo swapoff -a || true
+          sudo fallocate -l 12G /swapfile2
+          sudo chmod 600 /swapfile2
+          sudo mkswap /swapfile2
+          sudo swapon /swapfile2
+          free -h
+
       - uses: actions/checkout@v4
 
       - uses: actions/setup-node@v4
