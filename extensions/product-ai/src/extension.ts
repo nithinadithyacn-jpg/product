@@ -16,6 +16,7 @@ import { McpManager } from './mcp';
 import { TabCompletionProvider } from './tab';
 import { describePicked, ProductBrowser } from './browser';
 import { AgentsWindow } from './agentsWindow';
+import { SettingsPanel } from './settingsPanel';
 
 const LAYOUT_KEY = 'productAi.layoutApplied.v2';
 
@@ -31,10 +32,12 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
 	const agents = new AgentsViewProvider(context.extensionUri, store);
 	const inline = new InlineEditController(config);
 	const agentsWindow = new AgentsWindow(context.extensionUri, chat, agents);
+	const settings = new SettingsPanel(context.extensionUri, config, index, mcp);
 
 	context.subscriptions.push(
 		inline,
 		agentsWindow,
+		settings,
 		store,
 		index,
 		mcp,
@@ -55,6 +58,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
 		vscode.commands.registerCommand('productAi.newChat', () => { store.create(); return chat.focus(); }),
 		vscode.commands.registerCommand('productAi.setApiKey', () => config.promptForApiKey()),
 		vscode.commands.registerCommand('productAi.agentsWindow', () => agentsWindow.toggle()),
+		vscode.commands.registerCommand('productAi.settings', () => settings.open()),
 		// Programmatic entry point (automation, tests): runs a task in a new agent session and resolves when it finishes.
 		vscode.commands.registerCommand('productAi.runTask', async (args: { prompt: string; mode?: 'agent' | 'plan' | 'ask'; newSession?: boolean }) => {
 			const s = args?.newSession === false ? store.current : store.create();

@@ -42,6 +42,10 @@ export class Config {
 		return this.ctx.secrets.get(SECRET_PREFIX + provider);
 	}
 
+	async removeApiKey(provider: ProviderKind): Promise<void> {
+		await this.ctx.secrets.delete(SECRET_PREFIX + provider);
+	}
+
 	async hasKeyFor(model: ModelInfo): Promise<boolean> {
 		return !providerNeedsKey(model.provider) || !!(await this.getApiKey(model.provider));
 	}

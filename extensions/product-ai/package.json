@@ -135,6 +135,12 @@
         "title": "Agents Window",
         "category": "Product AI",
         "icon": "$(layout-sidebar-left)"
+      },
+      {
+        "command": "productAi.settings",
+        "title": "Settings",
+        "category": "Product AI",
+        "icon": "$(settings-gear)"
       }
     ],
     "menus": {
@@ -160,14 +166,19 @@
           "group": "navigation@2"
         },
         {
-          "command": "productAi.setApiKey",
+          "command": "productAi.mcp.show",
+          "when": "view == productAi.chat",
+          "group": "overflow@1"
+        },
+        {
+          "command": "productAi.settings",
           "when": "view == productAi.chat",
           "group": "navigation@3"
         },
         {
-          "command": "productAi.mcp.show",
-          "when": "view == productAi.chat",
-          "group": "overflow@1"
+          "command": "productAi.settings",
+          "when": "view == productAi.sessions",
+          "group": "navigation@2"
         }
       ],
       "editor/context": [

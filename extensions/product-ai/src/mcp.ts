@@ -264,6 +264,10 @@ export class McpManager implements vscode.Disposable {
 		return this.loading;
 	}
 
+	summary(): { name: string; status: string; tools: number; error: string }[] {
+		return [...this.servers.values()].map(s => ({ name: s.name, status: s.status, tools: s.tools.length, error: s.error }));
+	}
+
 	get hasServers(): boolean {
 		return this.servers.size > 0;
 	}

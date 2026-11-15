@@ -266,6 +266,10 @@ export class CodebaseIndex implements vscode.Disposable {
 		this.bm25.compactIfNeeded();
 	}
 
+	get stats(): { files: number; semantic: boolean; model?: string } {
+		return { files: this.bm25.fileCount, semantic: !!this.embedder, model: this.embedder?.model };
+	}
+
 	async search(query: string, limit: number): Promise<SearchHit[]> {
 		await this.ensure();
 		const lexical = this.bm25.scores(query);

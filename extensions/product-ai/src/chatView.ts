@@ -154,7 +154,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
 			}
 			case 'selectModel': await this.config.selectModel(m.key); await this.pushState(); break;
 			case 'setKey': await this.config.promptForApiKey(this.config.selectedModel?.provider); await this.pushState(); break;
-			case 'manageModels': await vscode.commands.executeCommand('workbench.action.openSettings', 'productAi.models'); break;
+			case 'manageModels': await vscode.commands.executeCommand('productAi.settings'); break;
 			case 'accept': this.tracker.accept(m.uri ? vscode.Uri.parse(m.uri) : undefined); break;
 			case 'reject': await this.tracker.reject(m.uri ? vscode.Uri.parse(m.uri) : undefined); break;
 			case 'diff': await this.openFileOrDiff(vscode.Uri.parse(m.uri)); break;
