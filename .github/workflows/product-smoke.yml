@@ -20,14 +20,17 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 120
     steps:
-      - name: Add swap space (the compile needs more memory than the runner has)
+      - name: Free disk space and add swap (the compile needs more memory than the runner has)
         run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL || true
           sudo swapoff -a || true
-          sudo fallocate -l 12G /swapfile2
-          sudo chmod 600 /swapfile2
-          sudo mkswap /swapfile2
-          sudo swapon /swapfile2
+          SWAPDIR=/mnt; [ -w /mnt ] || SWAPDIR=/
+          sudo fallocate -l 10G $SWAPDIR/swapfile2
+          sudo chmod 600 $SWAPDIR/swapfile2
+          sudo mkswap $SWAPDIR/swapfile2
+          sudo swapon $SWAPDIR/swapfile2
           free -h
+          df -h / /mnt || true
 
       - uses: actions/checkout@v4
 
