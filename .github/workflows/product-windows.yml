@@ -1,0 +1,76 @@
+name: Build Product for Windows
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+env:
+  VSCODE_ARCH: x64
+  npm_config_arch: x64
+  VSCODE_QUALITY: oss
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 240
+    steps:
+      - name: Enable long paths
+        run: git config --system core.longpaths true
+
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install pnpm
+        shell: bash
+        run: npm install -g "pnpm@$(node -p "require('./package.json').packageManager.split('@')[1]")"
+
+      - name: Apply Product branding
+        run: node product-brand/brand.mjs
+
+      - name: Install dependencies
+        shell: bash
+        run: pnpm install --frozen-lockfile
+        env:
+          PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
+
+      - name: Build Product (win32-x64, minified)
+        run: pnpm run gulp vscode-win32-x64-min
+
+      - name: Add Inno updater
+        run: pnpm run gulp vscode-win32-x64-inno-updater
+
+      - name: Build user installer
+        run: pnpm run gulp vscode-win32-x64-user-setup
+
+      - name: Zip portable build
+        shell: pwsh
+        run: |
+          Compress-Archive -Path ..\VSCode-win32-x64\* -DestinationPath Product-win32-x64.zip
+          Get-ChildItem .build\win32-x64\user-setup
+
+      - name: Upload installer
+        uses: actions/upload-artifact@v4
+        with:
+          name: Product-Windows-x64
+          path: |
+            .build/win32-x64/user-setup/*.exe
+            Product-win32-x64.zip
+
+      - name: Attach to GitHub release (tag builds only)
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            .build/win32-x64/user-setup/*.exe
+            Product-win32-x64.zip
