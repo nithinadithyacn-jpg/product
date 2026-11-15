@@ -11,6 +11,7 @@ run({
 	platform: 'node',
 	entryPoints: {
 		'extension': path.join(srcDir, 'extension.ts'),
+		'product-agent': path.join(srcDir, 'cli', 'main.ts'),
 	},
 	srcDir,
 	outdir: outDir,

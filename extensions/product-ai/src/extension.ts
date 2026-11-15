@@ -3,6 +3,8 @@
  *--------------------------------------------------------------------------------------------*/
 
 import * as vscode from 'vscode';
+import * as fs from 'fs';
+import * as path from 'path';
 import { ChangeTracker, ORIGINAL_SCHEME } from './changes';
 import { ChatViewProvider } from './chatView';
 import { AgentsViewProvider } from './agentsView';
@@ -57,6 +59,8 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
 		}),
 	);
 
+	installCli(context);
+
 	// Warm up the codebase index and MCP servers in the background.
 	setTimeout(() => { index.ensure(); mcp.ensure(); }, 4000);
 
@@ -68,3 +72,26 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
 }
 
 export function deactivate(): void { }
+
+/**
+ * Makes `product-agent` available in Product's integrated terminal: a small launcher runs the bundled
+ * CLI with Product's own runtime (ELECTRON_RUN_AS_NODE), so no separate Node install is needed.
+ */
+function installCli(context: vscode.ExtensionContext): void {
+	try {
+		const script = vscode.Uri.joinPath(context.extensionUri, 'dist', 'product-agent.js').fsPath;
+		if (!fs.existsSync(script)) { return; }
+		const binDir = path.join(context.globalStorageUri.fsPath, 'bin');
+		fs.mkdirSync(binDir, { recursive: true });
+		const exe = process.execPath;
+		if (process.platform === 'win32') {
+			fs.writeFileSync(path.join(binDir, 'product-agent.cmd'), `@echo off\r\nsetlocal\r\nset ELECTRON_RUN_AS_NODE=1\r\n"${exe}" "${script}" %*\r\n`);
+		} else {
+			const sh = path.join(binDir, 'product-agent');
+			fs.writeFileSync(sh, `#!/bin/sh\nELECTRON_RUN_AS_NODE=1 exec "${exe}" "${script}" "$@"\n`);
+			fs.chmodSync(sh, 0o755);
+		}
+		context.environmentVariableCollection.description = 'Adds the product-agent command';
+		context.environmentVariableCollection.prepend('PATH', binDir + path.delimiter);
+	} catch { /* optional convenience */ }
+}

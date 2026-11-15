@@ -34,6 +34,7 @@ Product is an AI-native code editor built on Code - OSS. Design language: graphi
 - Worktrees: start an agent in an isolated git worktree (composer → Worktree); Apply merges back per file with a 3-way merge that keeps your uncommitted edits, conflicts get markers; branch keeps a commit
 - Best of N: run one task with several models at once, each in its own worktree, compare in the Agents list and apply the winner
 - Images: paste or drop screenshots/mockups into the composer (Claude, OpenAI, Gemini vision)
+- Product CLI: `product-agent` in Product's terminal (no Node install needed): interactive session with / commands, @ files, ! shell, or `-p "task" --yes` for scripts; keys from env or `product-agent key <provider>`
 
 ## Next
 
@@ -44,7 +45,6 @@ Product is an AI-native code editor built on Code - OSS. Design language: graphi
 **Phase 3 · Agent workbench**
 - Agents window: full-screen agent layout (sessions | chat | editor or browser)
 - Browser: element picker that sends DOM/CSS context to the agent (design mode), console and network capture
-- Product CLI (`product-agent`): same agent in the terminal with / commands, @ files, ! shell
 
 **Phase 4 · Platform**
 - Accounts, subscriptions and a model proxy (no API key needed)
