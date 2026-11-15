@@ -8,6 +8,8 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { ToolSpec } from './providers';
 import { ChangeTracker, lineDiffStats, readSnapshot, writeText } from './changes';
+import type { CodebaseIndex } from './codebaseIndex';
+import type { McpManager } from './mcp';
 
 export interface ToolContext {
 	tracker: ChangeTracker;
@@ -18,6 +20,10 @@ export interface ToolContext {
 	askQuestions: (questions: Question[]) => Promise<string>;
 	/** Called when a plan file has been written. */
 	onPlan: (uri: vscode.Uri, title: string) => void;
+	/** Ask the user to approve an MCP tool call. */
+	approveMcp: (label: string, args: string) => Promise<boolean>;
+	index?: CodebaseIndex;
+	mcp?: McpManager;
 }
 
 export interface Question {
@@ -38,7 +44,7 @@ const MAX_READ_LINES = 800;
 const MAX_OUTPUT_CHARS = 30_000;
 export const DEFAULT_EXCLUDES_GLOB = '**/{node_modules,.git,out,dist,build,.next,.venv,venv,__pycache__,target}/**';
 
-const READ_ONLY_TOOLS = ['list_dir', 'read_file', 'find_files', 'search_text'];
+const READ_ONLY_TOOLS = ['list_dir', 'read_file', 'find_files', 'search_text', 'search_codebase'];
 
 export const TOOL_SPECS: ToolSpec[] = [
 	{
@@ -75,6 +81,18 @@ export const TOOL_SPECS: ToolSpec[] = [
 				case_sensitive: { type: 'boolean' },
 			},
 			required: ['pattern'],
+		},
+	},
+	{
+		name: 'search_codebase',
+		description: 'Find code relevant to a description (feature, concept, behaviour or symbol names) across the whole workspace using the local codebase index. Use it first when you do not know where something lives; use search_text for exact strings or regexes.',
+		parameters: {
+			type: 'object',
+			properties: {
+				query: { type: 'string', description: 'What you are looking for, e.g. "where auth tokens are refreshed" or "parseConfig yaml loader"' },
+				limit: { type: 'integer', description: 'Max results (default 8, max 20)' },
+			},
+			required: ['query'],
 		},
 	},
 	{
@@ -159,12 +177,13 @@ const OPEN_BROWSER_SPEC: ToolSpec = {
 
 export type Mode = 'agent' | 'plan' | 'ask';
 
-export function toolSpecsFor(mode: Mode): ToolSpec[] {
+export function toolSpecsFor(mode: Mode, mcp?: McpManager): ToolSpec[] {
 	const readOnly = TOOL_SPECS.filter(t => READ_ONLY_TOOLS.includes(t.name));
+	const external = mcp?.specs(mode !== 'agent') ?? [];
 	switch (mode) {
-		case 'agent': return [...TOOL_SPECS, ASK_QUESTIONS_SPEC, OPEN_BROWSER_SPEC];
-		case 'plan': return [...readOnly, ASK_QUESTIONS_SPEC, WRITE_PLAN_SPEC];
-		case 'ask': return readOnly;
+		case 'agent': return [...TOOL_SPECS, ASK_QUESTIONS_SPEC, OPEN_BROWSER_SPEC, ...external];
+		case 'plan': return [...readOnly, ASK_QUESTIONS_SPEC, WRITE_PLAN_SPEC, ...external];
+		case 'ask': return [...readOnly, ...external];
 	}
 }
 
@@ -200,7 +219,10 @@ export async function runTool(name: string, input: any, ctx: ToolContext): Promi
 			case 'ask_questions': return await askQuestions(input, ctx);
 			case 'write_plan': return await writePlan(input, ctx);
 			case 'open_browser': return await openBrowser(input);
-			default: return { content: `Unknown tool: ${name}`, isError: true };
+			case 'search_codebase': return await searchCodebase(input, ctx);
+			default:
+				if (name.startsWith('mcp_') && ctx.mcp) { return await callMcp(name, input, ctx); }
+				return { content: `Unknown tool: ${name}`, isError: true };
 		}
 	} catch (e: any) {
 		return { content: `Error: ${e?.message ?? String(e)}`, isError: true, summary: e?.message };
@@ -363,6 +385,31 @@ async function writePlan(input: { title: string; content: string }, ctx: ToolCon
 	ctx.tracker.notifyChanged();
 	ctx.onPlan(uri, title);
 	return { content: `Plan saved to ${rel}. Tell the user it is ready to review and that they can press Build to implement it.`, summary: rel, fileChanged: true };
+}
+
+async function searchCodebase(input: { query: string; limit?: number }, ctx: ToolContext): Promise<ToolOutput> {
+	if (!ctx.index) { return { content: 'The codebase index is not available. Use search_text instead.', isError: true }; }
+	const limit = Math.min(20, Math.max(1, input.limit ?? 8));
+	const hits = await ctx.index.search(String(input.query ?? ''), limit);
+	if (!hits.length) { return { content: 'No relevant code found. Try other words, or search_text for exact strings.', summary: `"${input.query}" → 0` }; }
+	const out = hits.map(h => {
+		const lines = h.text.split('\n');
+		const shown = lines.slice(0, 30).map((l, i) => `${String(h.start + i).padStart(5)}| ${l}`).join('\n');
+		return `${h.path}:${h.start}-${h.end}\n${shown}${lines.length > 30 ? `\n  … (${lines.length - 30} more lines; read_file for the rest)` : ''}`;
+	}).join('\n\n');
+	return { content: truncate(out), summary: `"${input.query}" → ${hits.length}` };
+}
+
+async function callMcp(name: string, input: any, ctx: ToolContext): Promise<ToolOutput> {
+	const found = ctx.mcp!.find(name);
+	if (!found) { return { content: `MCP tool ${name} is not available.`, isError: true }; }
+	const label = `${found.server.name} › ${found.tool.annotations?.title ?? found.tool.name}`;
+	const autoApprove = vscode.workspace.getConfiguration('productAi').get<boolean>('mcp.autoApprove', false) || !!found.tool.annotations?.readOnlyHint;
+	if (!autoApprove && !(await ctx.approveMcp(label, JSON.stringify(input ?? {}, null, 2)))) {
+		return { content: 'The user declined this tool call.', isError: true, summary: 'skipped' };
+	}
+	const r = await found.server.call(found.tool.name, input);
+	return { content: truncate(r.text), isError: r.isError, summary: label };
 }
 
 async function openBrowser(input: { url: string }): Promise<ToolOutput> {

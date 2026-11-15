@@ -22,14 +22,19 @@ Product is an AI-native code editor built on Code - OSS. Design language: graphi
 - @ file mentions with fuzzy search; built-in browser (`open_browser` tool, Product AI: Open Browser)
 - No VS Code welcome page on startup
 
+**Phase 2 · Codebase intelligence** (v0.3.0)
+- Tab: ghost-text completions; native fill-in-the-middle for Codestral and Ollama (e.g. qwen2.5-coder), prompt-based for Claude Haiku / Gemini Flash; status bar toggle
+- Codebase index: symbol-aligned chunks, code-aware BM25 with stemming, incremental updates, `search_codebase` agent tool (offline, no API needed)
+- MCP client: stdio and streamable HTTP servers from settings or `.product/mcp.json`; tools appear to the agent with approval; read-only tools in Plan/Ask
+- Rules: `.product/rules/*.md` with `globs` / `alwaysApply` frontmatter, applied by active and @-mentioned files
+- / commands: /plan /ask /fix /test /explain /review /commit /rules, plus team commands from `.product/commands/*.md`
+- Editor problems (errors/warnings) included in the agent's context
+
 ## Next
 
-**Phase 2 · Codebase intelligence**
-- Tab autocomplete (fill-in-the-middle models: Codestral, Qwen-Coder via Ollama, or any provider)
-- Codebase index: tree-sitter chunks, embeddings, local vector store, semantic `search_codebase` tool
-- MCP client: connect MCP servers (settings + `.product/mcp.json`), tools available to the agent
-- Rules: `.product/rules/*.md` with globs, user rules UI
-- / commands in the composer (/plan, /review, /test, /explain, custom team commands)
+**Phase 2.5 · Later intelligence upgrades**
+- Embeddings (OpenAI / Gemini / Ollama) blended with the lexical index
+- Tab next-edit prediction (jump to the next likely edit)
 
 **Phase 3 · Agent workbench**
 - Agents window: full-screen agent layout (sessions | chat | editor or browser)

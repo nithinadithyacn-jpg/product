@@ -6,7 +6,7 @@
 //  - Anthropic Messages API
 //  - OpenAI-compatible Chat Completions (OpenAI, Gemini, Ollama, OpenRouter, Groq, LM Studio, ...)
 
-export type ProviderKind = 'anthropic' | 'openai' | 'gemini' | 'ollama' | 'openrouter' | 'custom';
+export type ProviderKind = 'anthropic' | 'openai' | 'gemini' | 'mistral' | 'ollama' | 'openrouter' | 'custom';
 
 export interface ModelInfo {
 	id: string;          // id sent to the API
@@ -61,6 +61,7 @@ export const DEFAULT_BASE_URLS: Record<ProviderKind, string> = {
 	anthropic: 'https://api.anthropic.com',
 	openai: 'https://api.openai.com/v1',
 	gemini: 'https://generativelanguage.googleapis.com/v1beta/openai',
+	mistral: 'https://api.mistral.ai/v1',
 	ollama: 'http://localhost:11434/v1',
 	openrouter: 'https://openrouter.ai/api/v1',
 	custom: 'http://localhost:8080/v1',
@@ -70,6 +71,7 @@ export const PROVIDER_LABELS: Record<ProviderKind, string> = {
 	anthropic: 'Anthropic (Claude)',
 	openai: 'OpenAI',
 	gemini: 'Google Gemini',
+	mistral: 'Mistral',
 	ollama: 'Ollama (local)',
 	openrouter: 'OpenRouter',
 	custom: 'Custom OpenAI-compatible',

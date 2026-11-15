@@ -9,13 +9,18 @@ import { AgentsViewProvider } from './agentsView';
 import { Config } from './config';
 import { InlineEditController } from './inlineEdit';
 import { SessionStore } from './sessions';
+import { CodebaseIndex } from './codebaseIndex';
+import { McpManager } from './mcp';
+import { TabCompletionProvider } from './tab';
 
 const LAYOUT_KEY = 'productAi.layoutApplied.v2';
 
 export async function activate(context: vscode.ExtensionContext): Promise<void> {
 	const config = new Config(context);
 	const tracker = new ChangeTracker();
-	const store = new SessionStore(context, config, tracker);
+	const index = new CodebaseIndex();
+	const mcp = new McpManager();
+	const store = new SessionStore(context, config, tracker, { index, mcp });
 	await store.load();
 	const chat = new ChatViewProvider(context.extensionUri, config, tracker, store);
 	const agents = new AgentsViewProvider(context.extensionUri, store);
@@ -24,6 +29,9 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
 	context.subscriptions.push(
 		inline,
 		store,
+		index,
+		mcp,
+		new TabCompletionProvider(config),
 		vscode.workspace.registerTextDocumentContentProvider(ORIGINAL_SCHEME, tracker),
 		vscode.window.registerWebviewViewProvider(ChatViewProvider.viewId, chat, { webviewOptions: { retainContextWhenHidden: true } }),
 		vscode.window.registerWebviewViewProvider(AgentsViewProvider.viewId, agents, { webviewOptions: { retainContextWhenHidden: true } }),
@@ -48,6 +56,9 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
 			if (target) { await vscode.commands.executeCommand('simpleBrowser.show', /^https?:\/\//i.test(target) ? target : `http://${target}`); }
 		}),
 	);
+
+	// Warm up the codebase index and MCP servers in the background.
+	setTimeout(() => { index.ensure(); mcp.ensure(); }, 4000);
 
 	// First run: open the Agents view so Product starts in its agent layout.
 	if (!context.globalState.get<boolean>(LAYOUT_KEY)) {

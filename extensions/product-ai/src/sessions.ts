@@ -6,7 +6,7 @@
 // Sessions and their transcripts are saved per workspace and restored on restart.
 
 import * as vscode from 'vscode';
-import { Agent, AgentState } from './agent';
+import { Agent, AgentServices, AgentState } from './agent';
 import { ChangeTracker } from './changes';
 import { Config } from './config';
 import { ChatMessage, PROVIDER_LABELS, ProviderError } from './providers';
@@ -43,8 +43,8 @@ export class Session {
 	readonly approvals = new Map<string, (ok: boolean) => void>();
 	readonly questions = new Map<string, (answers: string) => void>();
 
-	constructor(readonly id: string, config: Config, tracker: ChangeTracker, saved?: SavedSession) {
-		this.agent = new Agent(config, tracker, saved?.agent);
+	constructor(readonly id: string, config: Config, tracker: ChangeTracker, services: AgentServices, saved?: SavedSession) {
+		this.agent = new Agent(config, tracker, saved?.agent, services);
 		if (saved) {
 			this.title = saved.title;
 			this.createdAt = saved.createdAt;
@@ -86,7 +86,7 @@ export class SessionStore implements vscode.Disposable {
 	private readonly _onEvent = new vscode.EventEmitter<{ session: Session; event: UiEvent }>();
 	readonly onEvent = this._onEvent.event;
 
-	constructor(ctx: vscode.ExtensionContext, private readonly config: Config, private readonly tracker: ChangeTracker) {
+	constructor(ctx: vscode.ExtensionContext, private readonly config: Config, private readonly tracker: ChangeTracker, private readonly services: AgentServices = {}) {
 		const base = ctx.storageUri ?? vscode.Uri.joinPath(ctx.globalStorageUri, 'no-folder');
 		this.file = vscode.Uri.joinPath(base, 'agent-sessions.json');
 		tracker.onDidChangeState(() => this._onDidChangeList.fire());
@@ -103,7 +103,7 @@ export class SessionStore implements vscode.Disposable {
 			for (const saved of (raw.sessions ?? []) as SavedSession[]) {
 				// Anything that was running when the window closed is finished now.
 				saved.events = (saved.events ?? []).map(e => e.type === 'approval' || e.type === 'questions' ? { ...e, resolved: true } : e);
-				this.sessions.set(saved.id, new Session(saved.id, this.config, this.tracker, saved));
+				this.sessions.set(saved.id, new Session(saved.id, this.config, this.tracker, this.services, saved));
 			}
 			this._currentId = raw.currentId && this.sessions.has(raw.currentId) ? raw.currentId : undefined;
 		} catch { /* first run */ }
@@ -134,7 +134,7 @@ export class SessionStore implements vscode.Disposable {
 	create(): Session {
 		// Reuse an untouched session rather than piling up empty ones.
 		const empty = this.list().find(s => !s.events.length && !s.running);
-		const s = empty ?? new Session(`s${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`, this.config, this.tracker);
+		const s = empty ?? new Session(`s${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`, this.config, this.tracker, this.services);
 		this.sessions.set(s.id, s);
 		this.prune();
 		this.select(s.id);
@@ -210,7 +210,7 @@ export class SessionStore implements vscode.Disposable {
 
 	// ---- running ----------------------------------------------------------
 
-	async send(id: string, text: string, mode: Mode): Promise<void> {
+	async send(id: string, text: string, mode: Mode, modelText?: string): Promise<void> {
 		const s = this.sessions.get(id);
 		if (!s || s.running || !text.trim()) { return; }
 		const model = this.config.selectedModel;
@@ -247,10 +247,10 @@ export class SessionStore implements vscode.Disposable {
 						this._onDidChangeList.fire();
 					}
 				},
-				approveCommand: (callId, command) => new Promise<boolean>(resolve => {
+				approveCommand: (callId, command, label) => new Promise<boolean>(resolve => {
 					if (signal.aborted) { resolve(false); return; }
 					s.approvals.set(callId, resolve);
-					this.emit(s, { type: 'approval', id: callId, command });
+					this.emit(s, { type: 'approval', id: callId, command, label });
 					this._onDidChangeList.fire();
 				}),
 				askQuestions: (callId, questions: Question[]) => new Promise<string>(resolve => {
@@ -263,7 +263,7 @@ export class SessionStore implements vscode.Disposable {
 					this.emit(s, { type: 'plan', uri: uri.toString(), rel: vscode.workspace.asRelativePath(uri), title });
 					vscode.commands.executeCommand('markdown.showPreview', uri).then(undefined, () => vscode.window.showTextDocument(uri));
 				},
-			}, signal);
+			}, signal, modelText);
 		} catch (e: any) {
 			if (e?.name !== 'AbortError' && !signal.aborted) {
 				const needsKey = e instanceof ProviderError && (e.status === 401 || e.status === 403);

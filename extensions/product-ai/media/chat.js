@@ -69,6 +69,7 @@
 		input.value = '';
 		autoGrow();
 		mentionsEl.hidden = true;
+		commandList = [];
 	}
 
 	// ------------------------------------------------------------ @ mentions
@@ -82,7 +83,23 @@
 		return m ? m[2] : null;
 	}
 
+	let menuKind = 'files';
+	/** @type {{name:string,description:string,custom:boolean}[]} */ let commandList = [];
+
+	function slashToken() {
+		const m = /^\/([a-z0-9-]*)$/i.exec(input.value.slice(0, input.selectionStart));
+		return m ? m[1].toLowerCase() : null;
+	}
+
 	function checkMention() {
+		const sq = slashToken();
+		if (sq !== null) {
+			menuKind = 'commands';
+			if (!commandList.length) { vscode.postMessage({ type: 'commands' }); }
+			renderCommands(sq);
+			return;
+		}
+		menuKind = 'files';
 		const q = mentionToken();
 		if (q === null) { mentionsEl.hidden = true; return; }
 		mentionQuery = q;
@@ -108,6 +125,23 @@
 		mentionsEl.hidden = false;
 	}
 
+	function renderCommands(q) {
+		const items = commandList.filter(c => c.name.startsWith(q));
+		mentionItems = items.map(c => ({ rel: c.name }));
+		mentionIndex = 0;
+		mentionsEl.innerHTML = '';
+		if (!items.length) { mentionsEl.innerHTML = '<div class="none">' + (commandList.length ? 'No matching command' : 'Loading…') + '</div>'; }
+		items.forEach((c, i) => {
+			const row = el('div', 'item' + (i === 0 ? ' active' : ''));
+			const base = el('span', 'base'); base.textContent = '/' + c.name;
+			const dir = el('span', 'dir'); dir.style.direction = 'ltr'; dir.textContent = c.description + (c.custom ? ' · project' : '');
+			row.append(base, dir);
+			row.addEventListener('mousedown', ev => { ev.preventDefault(); pickMention(i); });
+			mentionsEl.appendChild(row);
+		});
+		mentionsEl.hidden = false;
+	}
+
 	function handleMentionKey(e) {
 		if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
 			e.preventDefault();
@@ -124,6 +158,14 @@
 	function pickMention(i) {
 		const it = mentionItems[i];
 		if (!it) { return; }
+		if (menuKind === 'commands') {
+			input.value = '/' + it.rel + ' ' + input.value.slice(input.selectionStart).replace(/^\S*/, '');
+			input.selectionStart = input.selectionEnd = it.rel.length + 2;
+			mentionsEl.hidden = true;
+			input.focus();
+			autoGrow();
+			return;
+		}
 		const pos = input.selectionStart;
 		const before = input.value.slice(0, pos).replace(/@[\w./\\-]*$/, '@' + it.rel + ' ');
 		input.value = before + input.value.slice(pos);
@@ -142,7 +184,8 @@
 			case 'event': handle(m.event, false); break;
 			case 'header': onHeader(m); break;
 			case 'changes': renderChanges(m.files); break;
-			case 'files': if (m.query === mentionQuery && mentionToken() !== null) { renderMentions(m.items); } break;
+			case 'files': if (menuKind === 'files' && m.query === mentionQuery && mentionToken() !== null) { renderMentions(m.items); } break;
+			case 'commands': commandList = m.items; { const sq = slashToken(); if (sq !== null) { renderCommands(sq); } } break;
 			case 'restored': input.value = m.text; autoGrow(); input.focus(); note(`Checkpoint restored. ${m.files} file${m.files === 1 ? '' : 's'} reverted. Edit your message and send again.`); break;
 			case 'setMode': modeSel.value = m.mode; syncModePill(); break;
 			case 'focusInput': input.focus(); break;
@@ -310,7 +353,8 @@
 	function approval(e) {
 		const box = el('div', 'approval');
 		box.dataset.id = e.id;
-		box.innerHTML = `<div class="label">Run this command?</div><pre></pre><div class="row"><button class="btn text">Skip</button><button class="btn primary">Run</button></div>`;
+		box.innerHTML = `<div class="label"></div><pre></pre><div class="row"><button class="btn text">Skip</button><button class="btn primary">${e.label ? 'Allow' : 'Run'}</button></div>`;
+		/** @type {HTMLElement} */ (box.querySelector('.label')).textContent = e.label || 'Run this command?';
 		/** @type {HTMLElement} */ (box.querySelector('pre')).textContent = e.command;
 		const [skip, run] = box.querySelectorAll('button');
 		run.addEventListener('click', () => vscode.postMessage({ type: 'approve', id: e.id, ok: true }));

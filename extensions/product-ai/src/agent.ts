@@ -8,13 +8,20 @@ import { ChatMessage, ModelInfo, streamChat, ToolResult } from './providers';
 import { ChangeTracker, readSnapshot } from './changes';
 import { Mode, Question, resolvePath, runTool, toolSpecsFor, workspaceRoot } from './tools';
 import { Config } from './config';
+import type { CodebaseIndex } from './codebaseIndex';
+import type { McpManager } from './mcp';
+
+export interface AgentServices {
+	index?: CodebaseIndex;
+	mcp?: McpManager;
+}
 
 export interface AgentUI {
 	assistantStart(): void;
 	text(delta: string): void;
 	toolStart(id: string, name: string, input: any): void;
 	toolEnd(id: string, name: string, input: any, ok: boolean, summary: string | undefined, fileUri: vscode.Uri | undefined): void;
-	approveCommand(id: string, command: string): Promise<boolean>;
+	approveCommand(id: string, command: string, label?: string): Promise<boolean>;
 	askQuestions(id: string, questions: Question[]): Promise<string>;
 	planReady(uri: vscode.Uri, title: string): void;
 }
@@ -36,7 +43,7 @@ export class Agent {
 	private history: ChatMessage[] = [];
 	private turns: TurnRecord[] = [];
 
-	constructor(private readonly config: Config, private readonly tracker: ChangeTracker, state?: AgentState) {
+	constructor(private readonly config: Config, private readonly tracker: ChangeTracker, state?: AgentState, private readonly services: AgentServices = {}) {
 		if (state) {
 			this.history = state.history ?? [];
 			this.turns = state.turns ?? [];
@@ -58,14 +65,16 @@ export class Agent {
 		return { text: turn.text, filesRestored };
 	}
 
-	async run(turnId: string, userText: string, mode: Mode, model: ModelInfo, ui: AgentUI, signal: AbortSignal): Promise<void> {
+	async run(turnId: string, userText: string, mode: Mode, model: ModelInfo, ui: AgentUI, signal: AbortSignal, modelText?: string): Promise<void> {
 		this.tracker.beginCheckpoint(turnId);
 		this.turns.push({ id: turnId, text: userText, historyIndex: this.history.length });
-		this.history.push({ role: 'user', content: await expandContext(userText, mode) });
+		const promptText = modelText ?? userText;
+		this.history.push({ role: 'user', content: await expandContext(promptText, mode) });
 
+		if (this.services.mcp) { await this.services.mcp.ensure(); }
 		const apiKey = await this.config.getApiKey(model.provider);
-		const system = await buildSystemPrompt(mode, this.config.rulesText);
-		const tools = toolSpecsFor(mode);
+		const system = await buildSystemPrompt(mode, this.config.rulesText, mentionedPaths(promptText));
+		const tools = toolSpecsFor(mode, this.services.mcp);
 
 		for (let step = 0; step < this.config.maxAgentSteps; step++) {
 			if (signal.aborted) { return; }
@@ -86,6 +95,9 @@ export class Agent {
 					tracker: this.tracker,
 					signal,
 					approveCommand: async cmd => this.config.autoRunCommands || ui.approveCommand(call.id, cmd),
+					approveMcp: (label, args) => ui.approveCommand(call.id, args, `Use ${label}?`),
+					index: this.services.index,
+					mcp: this.services.mcp,
 					askQuestions: qs => ui.askQuestions(call.id, qs),
 					onPlan: (uri, title) => { planUri = uri; ui.planReady(uri, title); },
 				});
@@ -132,13 +144,50 @@ async function expandContext(userText: string, mode: Mode): Promise<string> {
 				ctx += `\nSelected lines ${ed.selection.start.line + 1}-${ed.selection.end.line + 1}:\n\`\`\`${ed.document.languageId}\n${sel}\n\`\`\``;
 			}
 		}
+		const diags = vscode.languages.getDiagnostics(ed.document.uri)
+			.filter(d => d.severity <= vscode.DiagnosticSeverity.Warning).slice(0, 20)
+			.map(d => `- line ${d.range.start.line + 1}: ${d.severity === vscode.DiagnosticSeverity.Error ? 'error' : 'warning'}: ${d.message.split('\n')[0]}`);
+		if (diags.length) { ctx += `\nProblems in this file:\n${diags.join('\n')}`; }
 		out += `\n\n<editor_context>\n${ctx}\n</editor_context>`;
 	}
 	if (mode === 'plan') { out += `\n\n(Plan mode: research and write a plan; do not implement yet.)`; }
 	return out;
 }
 
-async function readRules(): Promise<string> {
+function mentionedPaths(text: string): string[] {
+	return [...text.matchAll(/(?:^|\s)@([\w./\\-]+[\w])/g)].map(m => m[1].replace(/\\/g, '/'));
+}
+
+/** Converts a simple glob (*, **, ?, {a,b}) to a RegExp. */
+export function globToRegExp(glob: string): RegExp {
+	let re = '';
+	for (let i = 0; i < glob.length; i++) {
+		const c = glob[i];
+		if (c === '*') {
+			if (glob[i + 1] === '*') { re += '.*'; i++; if (glob[i + 1] === '/') { i++; re += '(?:/)?'; } }
+			else { re += '[^/]*'; }
+		} else if (c === '?') { re += '[^/]'; }
+		else if (c === '{') { const end = glob.indexOf('}', i); re += '(?:' + glob.slice(i + 1, end).split(',').map(x => x.replace(/[.+^$()|[\]\\]/g, '\\$&')).join('|') + ')'; i = end; }
+		else { re += c.replace(/[.+^$()|[\]\\]/g, '\\$&'); }
+	}
+	return new RegExp(`(^|/)${re}$`);
+}
+
+interface Rule { name: string; description: string; globs: string[]; always: boolean; body: string }
+
+function parseRule(name: string, text: string): Rule {
+	const fm = /^---\r?\n([\s\S]*?)\r?\n---\r?\n?/.exec(text);
+	const meta: Record<string, string> = {};
+	if (fm) { for (const line of fm[1].split(/\r?\n/)) { const m = /^(\w+)\s*:\s*(.*)$/.exec(line); if (m) { meta[m[1]] = m[2].trim(); } } }
+	const globs = (meta.globs ?? '').replace(/^\[|\]$/g, '').split(',').map(g => g.trim().replace(/^["']|["']$/g, '')).filter(Boolean);
+	return {
+		name, description: meta.description ?? '', globs,
+		always: meta.alwaysApply === 'true' || (!globs.length && !meta.description),
+		body: (fm ? text.slice(fm[0].length) : text).trim(),
+	};
+}
+
+async function readRules(relevantPaths: string[]): Promise<string> {
 	const root = workspaceRoot();
 	if (!root) { return ''; }
 	const parts: string[] = [];
@@ -146,6 +195,20 @@ async function readRules(): Promise<string> {
 		const text = await readSnapshot(vscode.Uri.joinPath(root, name));
 		if (text?.trim()) { parts.push(`From ${name}:\n${text.trim().slice(0, 20_000)}`); }
 	}
+	const available: string[] = [];
+	try {
+		const dir = vscode.Uri.joinPath(root, '.product', 'rules');
+		for (const [file, type] of await vscode.workspace.fs.readDirectory(dir)) {
+			if (type !== vscode.FileType.File || !file.endsWith('.md')) { continue; }
+			const text = await readSnapshot(vscode.Uri.joinPath(dir, file));
+			if (!text) { continue; }
+			const rule = parseRule(file, text);
+			const matches = rule.globs.length && relevantPaths.some(p => rule.globs.some(g => globToRegExp(g).test(p)));
+			if (rule.always || matches) { parts.push(`From .product/rules/${file}${rule.globs.length ? ` (applies to ${rule.globs.join(', ')})` : ''}:\n${rule.body.slice(0, 10_000)}`); }
+			else { available.push(`- .product/rules/${file}${rule.description ? `: ${rule.description}` : ''}${rule.globs.length ? ` (for ${rule.globs.join(', ')})` : ''}`); }
+		}
+	} catch { /* no rules folder */ }
+	if (available.length) { parts.push(`Other project rules you can read with read_file when relevant:\n${available.join('\n')}`); }
 	return parts.join('\n\n');
 }
 
@@ -155,9 +218,11 @@ const MODE_INTRO: Record<Mode, string> = {
 	ask: `You are in Ask mode: you can read and search the workspace but cannot change files or run commands. Answer questions and propose changes as code blocks.`,
 };
 
-async function buildSystemPrompt(mode: Mode, userRules: string): Promise<string> {
+async function buildSystemPrompt(mode: Mode, userRules: string, mentioned: string[]): Promise<string> {
 	const root = workspaceRoot();
-	const projectRules = await readRules();
+	const ed = vscode.window.activeTextEditor;
+	const relevant = [...mentioned, ...(ed && ed.document.uri.scheme === 'file' ? [vscode.workspace.asRelativePath(ed.document.uri)] : [])];
+	const projectRules = await readRules(relevant);
 	const lines = [
 		`You are Product AI, an expert software engineer working inside the Product code editor.`,
 		MODE_INTRO[mode],
@@ -168,7 +233,7 @@ async function buildSystemPrompt(mode: Mode, userRules: string): Promise<string>
 		`- Date: ${new Date().toDateString()}`,
 		``,
 		`How to work:`,
-		`- Explore before changing: use list_dir, find_files, search_text and read_file to understand the relevant code.`,
+		`- Explore before changing: use search_codebase to find relevant code by description, search_text for exact strings, and read_file to read it.`,
 		`- Make focused, minimal edits that match the existing style. Use edit_file with an exact, unique old_string; read the file first.`,
 		`- Use write_file only for new files or full rewrites of small files.`,
 		`- After changes, run the project's build, type-check or tests with run_command when practical, and fix what breaks.`,

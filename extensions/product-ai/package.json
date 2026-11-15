@@ -3,7 +3,7 @@
   "publisher": "product",
   "displayName": "Product AI",
   "description": "Product's built-in AI: agent chat that edits your code, diff review with checkpoints, and Ctrl+K inline edits.",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "license": "MIT",
   "icon": "media/icon.png",
   "engines": {
@@ -103,6 +103,32 @@
         "title": "Open Browser",
         "category": "Product AI",
         "icon": "$(globe)"
+      },
+      {
+        "command": "productAi.tab.toggle",
+        "title": "Toggle Tab Completions",
+        "category": "Product AI"
+      },
+      {
+        "command": "productAi.tab.menu",
+        "title": "Tab Completion Settings",
+        "category": "Product AI"
+      },
+      {
+        "command": "productAi.mcp.show",
+        "title": "MCP Servers",
+        "category": "Product AI",
+        "icon": "$(plug)"
+      },
+      {
+        "command": "productAi.mcp.reload",
+        "title": "Restart MCP Servers",
+        "category": "Product AI"
+      },
+      {
+        "command": "productAi.index.rebuild",
+        "title": "Rebuild Codebase Index",
+        "category": "Product AI"
       }
     ],
     "menus": {
@@ -126,6 +152,11 @@
           "command": "productAi.setApiKey",
           "when": "view == productAi.chat",
           "group": "navigation@3"
+        },
+        {
+          "command": "productAi.mcp.show",
+          "when": "view == productAi.chat",
+          "group": "overflow@1"
         }
       ],
       "editor/context": [
@@ -192,7 +223,7 @@
       "properties": {
         "productAi.models": {
           "type": "array",
-          "markdownDescription": "Models shown in the chat's model picker. `provider` is one of `anthropic`, `openai`, `gemini`, `ollama`, `openrouter`, `custom`. Set `baseUrl` to point a provider at another OpenAI-compatible endpoint. Set API keys with **Product AI: Set API Key**.",
+          "markdownDescription": "Models shown in the chat's model picker. `provider` is one of `anthropic`, `openai`, `gemini`, `mistral`, `ollama`, `openrouter`, `custom`. Set `baseUrl` to point a provider at another OpenAI-compatible endpoint. Set API keys with **Product AI: Set API Key**.",
           "items": {
             "type": "object",
             "required": [
@@ -278,6 +309,78 @@
           "default": "",
           "editPresentation": "multilineText",
           "markdownDescription": "Instructions the AI always follows (your personal rules). Project rules are read from `.product/rules.md` and `AGENTS.md` in the workspace."
+        },
+        "productAi.tab.enabled": {
+          "type": "boolean",
+          "default": true,
+          "description": "Show AI ghost-text completions as you type (accept with Tab)."
+        },
+        "productAi.tab.model": {
+          "type": "object",
+          "default": {
+            "provider": "auto"
+          },
+          "markdownDescription": "Model for Tab completions. `{\"provider\": \"auto\"}` picks Codestral, Claude Haiku or Gemini Flash depending on which API key you have. For a free local model use `{\"provider\": \"ollama\", \"id\": \"qwen2.5-coder:1.5b\"}`.",
+          "properties": {
+            "provider": {
+              "type": "string",
+              "enum": [
+                "auto",
+                "anthropic",
+                "openai",
+                "gemini",
+                "mistral",
+                "ollama",
+                "openrouter",
+                "custom"
+              ]
+            },
+            "id": {
+              "type": "string"
+            },
+            "baseUrl": {
+              "type": "string"
+            }
+          }
+        },
+        "productAi.mcpServers": {
+          "type": "object",
+          "default": {},
+          "markdownDescription": "MCP servers available to the agent, e.g. `{\"github\": {\"command\": \"npx\", \"args\": [\"-y\", \"@modelcontextprotocol/server-github\"], \"env\": {\"GITHUB_TOKEN\": \"\u2026\"}}}` or `{\"docs\": {\"url\": \"https://example.com/mcp\"}}`. Workspace servers can also go in `.product/mcp.json`.",
+          "additionalProperties": {
+            "type": "object",
+            "properties": {
+              "command": {
+                "type": "string"
+              },
+              "args": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "env": {
+                "type": "object"
+              },
+              "cwd": {
+                "type": "string"
+              },
+              "url": {
+                "type": "string"
+              },
+              "headers": {
+                "type": "object"
+              },
+              "disabled": {
+                "type": "boolean"
+              }
+            }
+          }
+        },
+        "productAi.mcp.autoApprove": {
+          "type": "boolean",
+          "default": false,
+          "description": "Let the agent call MCP tools without asking each time (read-only tools never ask)."
         }
       }
     },

@@ -7,7 +7,8 @@ import { ChangeTracker } from './changes';
 import { Config, modelKey } from './config';
 import { PROVIDER_LABELS } from './providers';
 import { SessionStore } from './sessions';
-import { DEFAULT_EXCLUDES_GLOB } from './tools';
+import { DEFAULT_EXCLUDES_GLOB, Mode } from './tools';
+import { expandCommand, listCommands } from './commands';
 
 export function nonce(): string {
 	return Array.from({ length: 32 }, () => Math.floor(Math.random() * 36).toString(36)).join('');
@@ -103,7 +104,15 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
 		const s = this.store.current;
 		switch (m.type) {
 			case 'ready': await this.pushState(); this.loadCurrent(); await this.pushChanges(); break;
-			case 'send': await this.store.send(s.id, String(m.text ?? ''), ['agent', 'plan', 'ask'].includes(m.mode) ? m.mode : 'agent'); break;
+			case 'send': {
+				const text = String(m.text ?? '');
+				let mode: Mode = ['agent', 'plan', 'ask'].includes(m.mode) ? m.mode : 'agent';
+				const cmd = await expandCommand(text);
+				if (cmd?.mode) { mode = cmd.mode; this.post({ type: 'setMode', mode }); }
+				await this.store.send(s.id, text, mode, cmd?.modelText);
+				break;
+			}
+			case 'commands': this.post({ type: 'commands', items: (await listCommands()).map(c => ({ name: c.name, description: c.description, custom: !!c.custom })) }); break;
 			case 'stop': this.store.stop(s.id); break;
 			case 'approve': this.store.answerApproval(s.id, m.id, !!m.ok); break;
 			case 'answer': this.store.answerQuestions(s.id, m.id, String(m.text ?? '')); break;
