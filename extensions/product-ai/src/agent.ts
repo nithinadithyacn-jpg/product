@@ -24,7 +24,7 @@ export interface AgentUI {
 	assistantStart(): void;
 	text(delta: string): void;
 	toolStart(id: string, name: string, input: any): void;
-	toolEnd(id: string, name: string, input: any, ok: boolean, summary: string | undefined, fileUri: vscode.Uri | undefined): void;
+	toolEnd(id: string, name: string, input: any, ok: boolean, summary: string | undefined, fileUri: vscode.Uri | undefined): void | Promise<void>;
 	approveCommand(id: string, command: string, label?: string): Promise<boolean>;
 	askQuestions(id: string, questions: Question[]): Promise<string>;
 	planReady(uri: vscode.Uri, title: string): void;
@@ -118,7 +118,7 @@ export class Agent {
 				if (!fileUri && FILE_TOOLS.has(call.name) && out.fileChanged) {
 					try { fileUri = resolvePath(call.input?.path, this.services.root); } catch { /* ignore */ }
 				}
-				ui.toolEnd(call.id, call.name, call.input, !out.isError, out.summary, fileUri);
+				await ui.toolEnd(call.id, call.name, call.input, !out.isError, out.summary, fileUri);
 				results.push({ id: call.id, name: call.name, content: out.content, isError: out.isError });
 			}
 			this.history.push({ role: 'tool', results });
