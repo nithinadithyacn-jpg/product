@@ -11,8 +11,16 @@ Product is an AI-native code editor built on the open-source VS Code codebase (C
 - Microsoft voice and webview CDN endpoints removed
 - Windows x64 installer built by GitHub Actions
 
+**Phase 1: Product AI (built-in extension `extensions/product-ai`)**
+- Agent chat in the right sidebar (Ctrl+L): reads, searches, edits and creates files, runs commands with approval
+- Agent and Ask modes; model picker for Claude, OpenAI, Gemini, Ollama, OpenRouter or any OpenAI-compatible endpoint
+- Review bar: Accept / Reject / Diff per file or for all changes
+- Checkpoints: restore files and conversation to before any message
+- Ctrl+K inline edit with highlighted result; Ctrl+Enter accepts, Ctrl+Backspace rejects
+- Project rules from `.product/rules.md` and `AGENTS.md`; personal rules in settings
+
 **Up next**
-- Phase 1: AI provider layer, agent chat that edits files, diff review, checkpoints, Ctrl+K inline edit
+
 - Phase 2: Tab autocomplete, codebase indexing, @-context, rules, MCP
 - Phase 3: Plan mode, parallel agents (git worktrees), built-in browser, CLI
 - Phase 4: Accounts, billing, model proxy, cloud agents, PR review, enterprise

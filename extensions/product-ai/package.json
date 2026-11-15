@@ -1,0 +1,131 @@
+{
+  "name": "product-ai",
+  "publisher": "product",
+  "displayName": "Product AI",
+  "description": "Product's built-in AI: agent chat that edits your code, diff review with checkpoints, and Ctrl+K inline edits.",
+  "version": "0.1.0",
+  "license": "MIT",
+  "icon": "media/icon.png",
+  "engines": {
+    "vscode": "^1.100.0"
+  },
+  "categories": [
+    "AI",
+    "Other"
+  ],
+  "capabilities": {
+    "virtualWorkspaces": false,
+    "untrustedWorkspaces": {
+      "supported": "limited",
+      "description": "The agent cannot run commands in untrusted workspaces."
+    }
+  },
+  "activationEvents": [
+    "onStartupFinished"
+  ],
+  "main": "./out/extension",
+  "scripts": {
+    "compile": "gulp compile-extension:product-ai",
+    "watch": "gulp watch-extension:product-ai"
+  },
+  "contributes": {
+    "viewsContainers": {
+      "secondarySidebar": [
+        {
+          "id": "productAi",
+          "title": "Product AI",
+          "icon": "media/sparkle.svg"
+        }
+      ]
+    },
+    "views": {
+      "productAi": [
+        {
+          "type": "webview",
+          "id": "productAi.chat",
+          "name": "Chat",
+          "icon": "media/sparkle.svg"
+        }
+      ]
+    },
+    "commands": [
+      { "command": "productAi.openChat", "title": "Open Chat", "category": "Product AI", "icon": "$(sparkle)" },
+      { "command": "productAi.newChat", "title": "New Chat", "category": "Product AI", "icon": "$(add)" },
+      { "command": "productAi.setApiKey", "title": "Set API Key", "category": "Product AI", "icon": "$(key)" },
+      { "command": "productAi.inlineEdit", "title": "Edit Selection with AI (Ctrl+K)", "category": "Product AI" },
+      { "command": "productAi.inlineEdit.accept", "title": "Accept Inline Edit", "category": "Product AI" },
+      { "command": "productAi.inlineEdit.reject", "title": "Reject Inline Edit", "category": "Product AI" },
+      { "command": "productAi.acceptAll", "title": "Accept All Agent Changes", "category": "Product AI" },
+      { "command": "productAi.rejectAll", "title": "Reject All Agent Changes", "category": "Product AI" }
+    ],
+    "menus": {
+      "view/title": [
+        { "command": "productAi.newChat", "when": "view == productAi.chat", "group": "navigation@1" },
+        { "command": "productAi.setApiKey", "when": "view == productAi.chat", "group": "navigation@2" }
+      ],
+      "editor/context": [
+        { "command": "productAi.inlineEdit", "when": "editorTextFocus && !editorReadonly", "group": "0_productAi@1" },
+        { "command": "productAi.openChat", "when": "editorHasSelection", "group": "0_productAi@2" }
+      ],
+      "commandPalette": [
+        { "command": "productAi.inlineEdit.accept", "when": "productAi.inlineEditPending" },
+        { "command": "productAi.inlineEdit.reject", "when": "productAi.inlineEditPending" }
+      ]
+    },
+    "keybindings": [
+      { "command": "productAi.openChat", "key": "ctrl+l", "mac": "cmd+l" },
+      { "command": "productAi.newChat", "key": "ctrl+shift+l", "mac": "cmd+shift+l" },
+      { "command": "productAi.inlineEdit", "key": "ctrl+k", "mac": "cmd+k", "when": "editorTextFocus && !editorReadonly" },
+      { "command": "productAi.inlineEdit.accept", "key": "ctrl+enter", "mac": "cmd+enter", "when": "editorTextFocus && productAi.inlineEditPending" },
+      { "command": "productAi.inlineEdit.reject", "key": "ctrl+backspace", "mac": "cmd+backspace", "when": "editorTextFocus && productAi.inlineEditPending" }
+    ],
+    "configuration": {
+      "title": "Product AI",
+      "properties": {
+        "productAi.models": {
+          "type": "array",
+          "markdownDescription": "Models shown in the chat's model picker. `provider` is one of `anthropic`, `openai`, `gemini`, `ollama`, `openrouter`, `custom`. Set `baseUrl` to point a provider at another OpenAI-compatible endpoint. Set API keys with **Product AI: Set API Key**.",
+          "items": {
+            "type": "object",
+            "required": ["id", "provider"],
+            "properties": {
+              "id": { "type": "string", "description": "Model id sent to the provider's API" },
+              "label": { "type": "string", "description": "Name shown in the picker" },
+              "provider": { "type": "string", "enum": ["anthropic", "openai", "gemini", "ollama", "openrouter", "custom"] },
+              "baseUrl": { "type": "string", "description": "Optional custom API endpoint" },
+              "maxTokens": { "type": "number", "description": "Optional max output tokens" }
+            }
+          },
+          "default": [
+            { "id": "claude-sonnet-5-5", "label": "Claude Sonnet 5.5", "provider": "anthropic" },
+            { "id": "claude-opus-5-5", "label": "Claude Opus 5.5", "provider": "anthropic" },
+            { "id": "claude-haiku-5-5", "label": "Claude Haiku 5.5", "provider": "anthropic" },
+            { "id": "gpt-5.5", "label": "GPT-5.5", "provider": "openai" },
+            { "id": "gemini-2.5-pro", "label": "Gemini 2.5 Pro", "provider": "gemini" },
+            { "id": "qwen2.5-coder:14b", "label": "Qwen2.5 Coder 14B (Ollama)", "provider": "ollama" }
+          ]
+        },
+        "productAi.autoRunCommands": {
+          "type": "boolean",
+          "default": false,
+          "description": "Let the agent run shell commands without asking for approval each time."
+        },
+        "productAi.maxAgentSteps": {
+          "type": "number",
+          "default": 40,
+          "minimum": 1,
+          "description": "Maximum number of model/tool steps the agent takes per message."
+        },
+        "productAi.rules": {
+          "type": "string",
+          "default": "",
+          "editPresentation": "multilineText",
+          "markdownDescription": "Instructions the AI always follows (your personal rules). Project rules are read from `.product/rules.md` and `AGENTS.md` in the workspace."
+        }
+      }
+    },
+    "configurationDefaults": {
+      "chat.disableAIFeatures": true
+    }
+  }
+}

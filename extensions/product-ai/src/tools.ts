@@ -1,0 +1,312 @@
+/*---------------------------------------------------------------------------------------------
+ *  Copyright (c) Product. All rights reserved.
+ *--------------------------------------------------------------------------------------------*/
+
+import * as vscode from 'vscode';
+import * as cp from 'child_process';
+import * as fs from 'fs';
+import * as path from 'path';
+import { ToolSpec } from './providers';
+import { ChangeTracker, lineDiffStats, readSnapshot, writeText } from './changes';
+
+export interface ToolContext {
+	tracker: ChangeTracker;
+	signal: AbortSignal;
+	/** Ask the user to approve a shell command. Resolves true to run it. */
+	approveCommand: (command: string) => Promise<boolean>;
+}
+
+export interface ToolOutput {
+	content: string;
+	isError?: boolean;
+	/** Short line for the UI card, e.g. "src/app.ts +3 −1" */
+	summary?: string;
+	fileChanged?: boolean;
+}
+
+const MAX_READ_LINES = 800;
+const MAX_OUTPUT_CHARS = 30_000;
+const DEFAULT_EXCLUDES = '**/{node_modules,.git,out,dist,build,.next,.venv,venv,__pycache__,target}/**';
+
+const READ_ONLY_TOOLS = new Set(['list_dir', 'read_file', 'find_files', 'search_text']);
+
+export const TOOL_SPECS: ToolSpec[] = [
+	{
+		name: 'list_dir',
+		description: 'List the files and folders in a workspace directory. Use "." for the workspace root.',
+		parameters: { type: 'object', properties: { path: { type: 'string', description: 'Workspace-relative directory path' } }, required: ['path'] },
+	},
+	{
+		name: 'read_file',
+		description: `Read a text file. Returns numbered lines. Reads up to ${MAX_READ_LINES} lines; use start_line to page through large files.`,
+		parameters: {
+			type: 'object',
+			properties: {
+				path: { type: 'string', description: 'Workspace-relative file path' },
+				start_line: { type: 'integer', description: '1-based line to start from (default 1)' },
+				line_count: { type: 'integer', description: `Number of lines (default and max ${MAX_READ_LINES})` },
+			},
+			required: ['path'],
+		},
+	},
+	{
+		name: 'find_files',
+		description: 'Find files by glob pattern, e.g. "**/*.tsx" or "src/**/config*". Returns up to 200 paths.',
+		parameters: { type: 'object', properties: { glob: { type: 'string' } }, required: ['glob'] },
+	},
+	{
+		name: 'search_text',
+		description: 'Search file contents in the workspace with a regular expression (ripgrep syntax). Returns matching lines with paths and line numbers.',
+		parameters: {
+			type: 'object',
+			properties: {
+				pattern: { type: 'string', description: 'Regular expression' },
+				glob: { type: 'string', description: 'Optional glob to limit which files are searched, e.g. "*.ts"' },
+				case_sensitive: { type: 'boolean' },
+			},
+			required: ['pattern'],
+		},
+	},
+	{
+		name: 'edit_file',
+		description: 'Edit an existing file by replacing an exact snippet. old_string must match the file exactly (including whitespace) and be unique unless replace_all is true. Read the file first. Prefer several small edits over rewriting whole files.',
+		parameters: {
+			type: 'object',
+			properties: {
+				path: { type: 'string' },
+				old_string: { type: 'string', description: 'Exact text to replace' },
+				new_string: { type: 'string', description: 'Replacement text' },
+				replace_all: { type: 'boolean', description: 'Replace every occurrence (default false)' },
+			},
+			required: ['path', 'old_string', 'new_string'],
+		},
+	},
+	{
+		name: 'write_file',
+		description: 'Create a new file, or completely overwrite an existing one. Parent folders are created automatically.',
+		parameters: { type: 'object', properties: { path: { type: 'string' }, content: { type: 'string' } }, required: ['path', 'content'] },
+	},
+	{
+		name: 'delete_file',
+		description: 'Delete a file from the workspace.',
+		parameters: { type: 'object', properties: { path: { type: 'string' } }, required: ['path'] },
+	},
+	{
+		name: 'run_command',
+		description: 'Run a shell command in the workspace root (e.g. build, test, lint, git status) and return its output. The user may be asked to approve it. Do not start long-running servers or watchers.',
+		parameters: {
+			type: 'object',
+			properties: {
+				command: { type: 'string' },
+				timeout_seconds: { type: 'integer', description: 'Default 120, max 600' },
+			},
+			required: ['command'],
+		},
+	},
+];
+
+export function toolSpecsFor(mode: 'agent' | 'ask'): ToolSpec[] {
+	return mode === 'agent' ? TOOL_SPECS : TOOL_SPECS.filter(t => READ_ONLY_TOOLS.has(t.name));
+}
+
+export function workspaceRoot(): vscode.Uri | undefined {
+	return vscode.workspace.workspaceFolders?.[0]?.uri;
+}
+
+export function resolvePath(p: string): vscode.Uri {
+	const root = workspaceRoot();
+	if (!root) { throw new Error('No folder is open. Open a folder (File > Open Folder) to let the agent work on files.'); }
+	const cleaned = String(p ?? '').replace(/\\/g, '/').replace(/^\.\/?/, '');
+	const uri = path.isAbsolute(cleaned) && root.scheme === 'file'
+		? vscode.Uri.file(cleaned)
+		: vscode.Uri.joinPath(root, cleaned);
+	const rel = path.posix.relative(root.path, uri.path);
+	if (rel.startsWith('..') || path.posix.isAbsolute(rel)) {
+		throw new Error(`Path is outside the workspace: ${p}`);
+	}
+	return uri;
+}
+
+export async function runTool(name: string, input: any, ctx: ToolContext): Promise<ToolOutput> {
+	try {
+		switch (name) {
+			case 'list_dir': return await listDir(input);
+			case 'read_file': return await readFile(input);
+			case 'find_files': return await findFiles(input);
+			case 'search_text': return await searchText(input, ctx);
+			case 'edit_file': return await editFile(input, ctx);
+			case 'write_file': return await writeFile(input, ctx);
+			case 'delete_file': return await deleteFile(input, ctx);
+			case 'run_command': return await runCommand(input, ctx);
+			default: return { content: `Unknown tool: ${name}`, isError: true };
+		}
+	} catch (e: any) {
+		return { content: `Error: ${e?.message ?? String(e)}`, isError: true, summary: e?.message };
+	}
+}
+
+// ---------------------------------------------------------------------------
+
+async function listDir(input: { path: string }): Promise<ToolOutput> {
+	const uri = resolvePath(input.path || '.');
+	const entries = await vscode.workspace.fs.readDirectory(uri);
+	entries.sort((a, b) => (b[1] - a[1]) || a[0].localeCompare(b[0]));
+	const lines = entries.slice(0, 500).map(([n, t]) => t & vscode.FileType.Directory ? `${n}/` : n);
+	if (entries.length > 500) { lines.push(`… ${entries.length - 500} more`); }
+	return { content: lines.join('\n') || '(empty)', summary: vscode.workspace.asRelativePath(uri) };
+}
+
+async function readFile(input: { path: string; start_line?: number; line_count?: number }): Promise<ToolOutput> {
+	const uri = resolvePath(input.path);
+	const text = await readSnapshot(uri);
+	if (text === undefined) { return { content: `File not found: ${input.path}`, isError: true, summary: input.path }; }
+	const lines = text.split('\n');
+	const start = Math.max(1, input.start_line ?? 1);
+	const count = Math.min(MAX_READ_LINES, Math.max(1, input.line_count ?? MAX_READ_LINES));
+	const slice = lines.slice(start - 1, start - 1 + count);
+	const width = String(start + slice.length).length;
+	let out = slice.map((l, i) => `${String(start + i).padStart(width)}| ${l}`).join('\n');
+	const end = start + slice.length - 1;
+	if (end < lines.length) { out += `\n… (${lines.length} lines total; continue with start_line=${end + 1})`; }
+	return { content: truncate(out), summary: `${vscode.workspace.asRelativePath(uri)} L${start}-${end}` };
+}
+
+async function findFiles(input: { glob: string }): Promise<ToolOutput> {
+	const files = await vscode.workspace.findFiles(input.glob, DEFAULT_EXCLUDES, 200);
+	const rels = files.map(f => vscode.workspace.asRelativePath(f)).sort();
+	return { content: rels.join('\n') || 'No files found.', summary: `${input.glob} → ${rels.length}` };
+}
+
+function findRipgrep(): string | undefined {
+	const exe = process.platform === 'win32' ? 'rg.exe' : 'rg';
+	for (const nm of ['node_modules', 'node_modules.asar.unpacked']) {
+		const p = path.join(vscode.env.appRoot, nm, '@vscode', 'ripgrep', 'bin', exe);
+		if (fs.existsSync(p)) { return p; }
+	}
+	return undefined;
+}
+
+async function searchText(input: { pattern: string; glob?: string; case_sensitive?: boolean }, ctx: ToolContext): Promise<ToolOutput> {
+	const root = workspaceRoot();
+	if (!root) { throw new Error('No folder is open.'); }
+	const rg = findRipgrep();
+	if (rg && root.scheme === 'file') {
+		const args = ['--line-number', '--no-heading', '--color', 'never', '--max-columns', '300', '--max-count', '50', '-g', '!node_modules', '-g', '!.git'];
+		if (!input.case_sensitive) { args.push('-i'); }
+		if (input.glob) { args.push('-g', input.glob); }
+		args.push('-e', input.pattern, '.');
+		const { stdout, code, stderr } = await exec(rg, args, root.fsPath, 30_000, ctx.signal, false);
+		if (code === 1) { return { content: 'No matches.', summary: `"${input.pattern}" → 0` }; }
+		if (code !== 0 && !stdout) { return { content: `ripgrep error: ${stderr}`, isError: true }; }
+		const lines = stdout.split('\n').filter(Boolean).map(l => l.replace(/^\.[\\/]/, ''));
+		const shown = lines.slice(0, 300);
+		return {
+			content: truncate(shown.join('\n') + (lines.length > shown.length ? `\n… ${lines.length - shown.length} more matches` : '')),
+			summary: `"${input.pattern}" → ${lines.length}`,
+		};
+	}
+	// Fallback without ripgrep
+	const re = new RegExp(input.pattern, input.case_sensitive ? '' : 'i');
+	const files = await vscode.workspace.findFiles(input.glob ? `**/${input.glob}` : '**/*', DEFAULT_EXCLUDES, 3000);
+	const out: string[] = [];
+	for (const f of files) {
+		if (out.length >= 300 || ctx.signal.aborted) { break; }
+		const text = await readSnapshot(f);
+		if (!text || text.includes('\u0000')) { continue; }
+		text.split('\n').forEach((l, i) => { if (out.length < 300 && re.test(l)) { out.push(`${vscode.workspace.asRelativePath(f)}:${i + 1}:${l.slice(0, 300)}`); } });
+	}
+	return { content: out.join('\n') || 'No matches.', summary: `"${input.pattern}" → ${out.length}` };
+}
+
+async function editFile(input: { path: string; old_string: string; new_string: string; replace_all?: boolean }, ctx: ToolContext): Promise<ToolOutput> {
+	const uri = resolvePath(input.path);
+	const before = await readSnapshot(uri);
+	if (before === undefined) { return { content: `File not found: ${input.path}. Use write_file to create it.`, isError: true }; }
+	const oldStr = normalizeEol(input.old_string ?? '', before);
+	const newStr = normalizeEol(input.new_string ?? '', before);
+	if (!oldStr) { return { content: 'old_string is empty. Use write_file to create or overwrite a file.', isError: true }; }
+	const count = before.split(oldStr).length - 1;
+	if (count === 0) { return { content: `old_string was not found in ${input.path}. Re-read the file and copy the exact text.`, isError: true, summary: `${input.path}: no match` }; }
+	if (count > 1 && !input.replace_all) { return { content: `old_string matches ${count} places in ${input.path}. Add more surrounding lines to make it unique, or set replace_all.`, isError: true }; }
+	const after = input.replace_all ? before.split(oldStr).join(newStr) : before.replace(oldStr, () => newStr);
+	await ctx.tracker.recordBefore(uri);
+	await writeText(uri, after);
+	ctx.tracker.notifyChanged();
+	const { added, removed } = lineDiffStats(before, after);
+	return { content: `Edited ${input.path} (+${added} −${removed}).`, summary: `${vscode.workspace.asRelativePath(uri)} +${added} −${removed}`, fileChanged: true };
+}
+
+async function writeFile(input: { path: string; content: string }, ctx: ToolContext): Promise<ToolOutput> {
+	const uri = resolvePath(input.path);
+	const before = await readSnapshot(uri);
+	await ctx.tracker.recordBefore(uri);
+	await writeText(uri, input.content ?? '');
+	ctx.tracker.notifyChanged();
+	const { added, removed } = lineDiffStats(before ?? '', input.content ?? '');
+	return {
+		content: `${before === undefined ? 'Created' : 'Overwrote'} ${input.path} (+${added} −${removed}).`,
+		summary: `${vscode.workspace.asRelativePath(uri)} ${before === undefined ? '(new)' : ''} +${added} −${removed}`,
+		fileChanged: true,
+	};
+}
+
+async function deleteFile(input: { path: string }, ctx: ToolContext): Promise<ToolOutput> {
+	const uri = resolvePath(input.path);
+	if (await readSnapshot(uri) === undefined) { return { content: `File not found: ${input.path}`, isError: true }; }
+	await ctx.tracker.recordBefore(uri);
+	await vscode.workspace.fs.delete(uri, { useTrash: false });
+	ctx.tracker.notifyChanged();
+	return { content: `Deleted ${input.path}.`, summary: `${vscode.workspace.asRelativePath(uri)} (deleted)`, fileChanged: true };
+}
+
+async function runCommand(input: { command: string; timeout_seconds?: number }, ctx: ToolContext): Promise<ToolOutput> {
+	const root = workspaceRoot();
+	if (!root || root.scheme !== 'file') { throw new Error('Commands need a local folder to be open.'); }
+	if (!(await ctx.approveCommand(input.command))) {
+		return { content: 'The user declined to run this command.', isError: true, summary: 'skipped' };
+	}
+	const timeout = Math.min(600, Math.max(5, input.timeout_seconds ?? 120)) * 1000;
+	const { stdout, stderr, code, timedOut } = await exec(input.command, [], root.fsPath, timeout, ctx.signal, true);
+	let out = '';
+	if (stdout) { out += stdout; }
+	if (stderr) { out += (out ? '\n' : '') + stderr; }
+	out = truncate(out.trim() || '(no output)', 12_000);
+	const status = timedOut ? `timed out after ${timeout / 1000}s` : `exit code ${code}`;
+	return { content: `$ ${input.command}\n${out}\n[${status}]`, isError: code !== 0, summary: `${input.command} → ${status}` };
+}
+
+// ---------------------------------------------------------------------------
+
+function exec(cmd: string, args: string[], cwd: string, timeoutMs: number, signal: AbortSignal, shell: boolean)
+	: Promise<{ stdout: string; stderr: string; code: number; timedOut: boolean }> {
+	return new Promise(resolve => {
+		const child = cp.spawn(cmd, args, { cwd, shell, windowsHide: true, env: { ...process.env, FORCE_COLOR: '0', NO_COLOR: '1' } });
+		let stdout = '', stderr = '', timedOut = false, done = false;
+		const cap = (s: string, add: string) => s.length > 200_000 ? s : s + add;
+		child.stdout?.on('data', d => stdout = cap(stdout, d.toString()));
+		child.stderr?.on('data', d => stderr = cap(stderr, d.toString()));
+		const kill = () => { try { process.platform === 'win32' && child.pid ? cp.exec(`taskkill /pid ${child.pid} /T /F`) : child.kill('SIGTERM'); } catch { /* ignore */ } };
+		const timer = setTimeout(() => { timedOut = true; kill(); }, timeoutMs);
+		const onAbort = () => kill();
+		signal.addEventListener('abort', onAbort, { once: true });
+		const finish = (code: number) => {
+			if (done) { return; }
+			done = true;
+			clearTimeout(timer);
+			signal.removeEventListener('abort', onAbort);
+			resolve({ stdout, stderr, code, timedOut });
+		};
+		child.on('error', e => { stderr += String(e.message); finish(127); });
+		child.on('close', code => finish(code ?? 1));
+	});
+}
+
+function truncate(s: string, max = MAX_OUTPUT_CHARS): string {
+	if (s.length <= max) { return s; }
+	const half = Math.floor(max / 2);
+	return `${s.slice(0, half)}\n… [${s.length - max} characters omitted] …\n${s.slice(-half)}`;
+}
+
+function normalizeEol(s: string, fileText: string): string {
+	return fileText.includes('\r\n') ? s.replace(/\r?\n/g, '\r\n') : s.replace(/\r\n/g, '\n');
+}
