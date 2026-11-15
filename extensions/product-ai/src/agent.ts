@@ -4,7 +4,7 @@
 
 import * as vscode from 'vscode';
 import * as os from 'os';
-import { ChatMessage, ModelInfo, streamChat, ToolResult } from './providers';
+import { ChatMessage, ImageInput, ModelInfo, streamChat, ToolResult } from './providers';
 import { ChangeTracker, readSnapshot } from './changes';
 import { Mode, Question, resolvePath, runTool, toolSpecsFor, workspaceRoot } from './tools';
 import { Config } from './config';
@@ -14,6 +14,8 @@ import type { McpManager } from './mcp';
 export interface AgentServices {
 	index?: CodebaseIndex;
 	mcp?: McpManager;
+	/** Working folder override (git worktree). */
+	root?: vscode.Uri;
 }
 
 export interface AgentUI {
@@ -43,11 +45,18 @@ export class Agent {
 	private history: ChatMessage[] = [];
 	private turns: TurnRecord[] = [];
 
-	constructor(private readonly config: Config, private readonly tracker: ChangeTracker, state?: AgentState, private readonly services: AgentServices = {}) {
+	private readonly services: AgentServices;
+
+	constructor(private readonly config: Config, private readonly tracker: ChangeTracker, state?: AgentState, services: AgentServices = {}) {
+		this.services = { ...services };
 		if (state) {
 			this.history = state.history ?? [];
 			this.turns = state.turns ?? [];
 		}
+	}
+
+	setRoot(root: vscode.Uri | undefined): void {
+		this.services.root = root;
 	}
 
 	get state(): AgentState {
@@ -65,15 +74,15 @@ export class Agent {
 		return { text: turn.text, filesRestored };
 	}
 
-	async run(turnId: string, userText: string, mode: Mode, model: ModelInfo, ui: AgentUI, signal: AbortSignal, modelText?: string): Promise<void> {
+	async run(turnId: string, userText: string, mode: Mode, model: ModelInfo, ui: AgentUI, signal: AbortSignal, modelText?: string, images?: ImageInput[]): Promise<void> {
 		this.tracker.beginCheckpoint(turnId);
 		this.turns.push({ id: turnId, text: userText, historyIndex: this.history.length });
 		const promptText = modelText ?? userText;
-		this.history.push({ role: 'user', content: await expandContext(promptText, mode) });
+		this.history.push({ role: 'user', content: await expandContext(promptText, mode, this.services.root), images: images?.length ? images : undefined });
 
 		if (this.services.mcp) { await this.services.mcp.ensure(); }
 		const apiKey = await this.config.getApiKey(model.provider);
-		const system = await buildSystemPrompt(mode, this.config.rulesText, mentionedPaths(promptText));
+		const system = await buildSystemPrompt(mode, this.config.rulesText, mentionedPaths(promptText), this.services.root);
 		const tools = toolSpecsFor(mode, this.services.mcp);
 
 		for (let step = 0; step < this.config.maxAgentSteps; step++) {
@@ -98,12 +107,13 @@ export class Agent {
 					approveMcp: (label, args) => ui.approveCommand(call.id, args, `Use ${label}?`),
 					index: this.services.index,
 					mcp: this.services.mcp,
+					root: this.services.root,
 					askQuestions: qs => ui.askQuestions(call.id, qs),
 					onPlan: (uri, title) => { planUri = uri; ui.planReady(uri, title); },
 				});
 				let fileUri: vscode.Uri | undefined = planUri;
 				if (!fileUri && FILE_TOOLS.has(call.name) && out.fileChanged) {
-					try { fileUri = resolvePath(call.input?.path); } catch { /* ignore */ }
+					try { fileUri = resolvePath(call.input?.path, this.services.root); } catch { /* ignore */ }
 				}
 				ui.toolEnd(call.id, call.name, call.input, !out.isError, out.summary, fileUri);
 				results.push({ id: call.id, name: call.name, content: out.content, isError: out.isError });
@@ -119,13 +129,13 @@ export class Agent {
 // ---------------------------------------------------------------------------
 
 /** Adds the active editor context and the contents of @-mentioned files. */
-async function expandContext(userText: string, mode: Mode): Promise<string> {
+async function expandContext(userText: string, mode: Mode, root?: vscode.Uri): Promise<string> {
 	let out = userText;
 	const mentions = [...new Set([...userText.matchAll(/(?:^|\s)@([\w./\\-]+[\w])/g)].map(m => m[1]))].slice(0, 10);
 	const attached: string[] = [];
 	for (const m of mentions) {
 		try {
-			const uri = resolvePath(m);
+			const uri = resolvePath(m, root);
 			const text = await readSnapshot(uri);
 			if (text !== undefined && !text.includes('\u0000')) {
 				attached.push(`<file path="${m}">\n${text.length > 60_000 ? text.slice(0, 60_000) + '\n… (truncated)' : text}\n</file>`);
@@ -218,8 +228,8 @@ const MODE_INTRO: Record<Mode, string> = {
 	ask: `You are in Ask mode: you can read and search the workspace but cannot change files or run commands. Answer questions and propose changes as code blocks.`,
 };
 
-async function buildSystemPrompt(mode: Mode, userRules: string, mentioned: string[]): Promise<string> {
-	const root = workspaceRoot();
+async function buildSystemPrompt(mode: Mode, userRules: string, mentioned: string[], rootOverride?: vscode.Uri): Promise<string> {
+	const root = rootOverride ?? workspaceRoot();
 	const ed = vscode.window.activeTextEditor;
 	const relevant = [...mentioned, ...(ed && ed.document.uri.scheme === 'file' ? [vscode.workspace.asRelativePath(ed.document.uri)] : [])];
 	const projectRules = await readRules(relevant);
@@ -229,7 +239,7 @@ async function buildSystemPrompt(mode: Mode, userRules: string, mentioned: strin
 		``,
 		`Environment:`,
 		`- OS: ${os.platform()} (${os.release()})`,
-		`- Workspace root: ${root ? root.fsPath : '(no folder open)'}`,
+		`- Workspace root: ${root ? root.fsPath : '(no folder open)'}${rootOverride ? ' (an isolated git worktree; the user applies your changes when you are done)' : ''}`,
 		`- Date: ${new Date().toDateString()}`,
 		``,
 		`How to work:`,

@@ -24,6 +24,8 @@ export interface ToolContext {
 	approveMcp: (label: string, args: string) => Promise<boolean>;
 	index?: CodebaseIndex;
 	mcp?: McpManager;
+	/** Folder the agent works in (a git worktree for isolated agents). Defaults to the workspace root. */
+	root?: vscode.Uri;
 }
 
 export interface Question {
@@ -191,8 +193,8 @@ export function workspaceRoot(): vscode.Uri | undefined {
 	return vscode.workspace.workspaceFolders?.[0]?.uri;
 }
 
-export function resolvePath(p: string): vscode.Uri {
-	const root = workspaceRoot();
+export function resolvePath(p: string, rootOverride?: vscode.Uri): vscode.Uri {
+	const root = rootOverride ?? workspaceRoot();
 	if (!root) { throw new Error('No folder is open. Open a folder (File > Open Folder) to let the agent work on files.'); }
 	const cleaned = String(p ?? '').replace(/\\/g, '/').replace(/^\.\/?/, '');
 	const uri = path.isAbsolute(cleaned) && root.scheme === 'file'
@@ -205,12 +207,18 @@ export function resolvePath(p: string): vscode.Uri {
 	return uri;
 }
 
+/** Workspace-relative (or worktree-relative) path for display and tool output. */
+export function relPath(uri: vscode.Uri, root?: vscode.Uri): string {
+	if (root) { return path.posix.relative(root.path, uri.path) || '.'; }
+	return vscode.workspace.asRelativePath(uri);
+}
+
 export async function runTool(name: string, input: any, ctx: ToolContext): Promise<ToolOutput> {
 	try {
 		switch (name) {
-			case 'list_dir': return await listDir(input);
-			case 'read_file': return await readFile(input);
-			case 'find_files': return await findFiles(input);
+			case 'list_dir': return await listDir(input, ctx);
+			case 'read_file': return await readFile(input, ctx);
+			case 'find_files': return await findFiles(input, ctx);
 			case 'search_text': return await searchText(input, ctx);
 			case 'edit_file': return await editFile(input, ctx);
 			case 'write_file': return await writeFile(input, ctx);
@@ -231,17 +239,17 @@ export async function runTool(name: string, input: any, ctx: ToolContext): Promi
 
 // ---------------------------------------------------------------------------
 
-async function listDir(input: { path: string }): Promise<ToolOutput> {
-	const uri = resolvePath(input.path || '.');
+async function listDir(input: { path: string }, ctx: ToolContext): Promise<ToolOutput> {
+	const uri = resolvePath(input.path || '.', ctx.root);
 	const entries = await vscode.workspace.fs.readDirectory(uri);
 	entries.sort((a, b) => (b[1] - a[1]) || a[0].localeCompare(b[0]));
 	const lines = entries.slice(0, 500).map(([n, t]) => t & vscode.FileType.Directory ? `${n}/` : n);
 	if (entries.length > 500) { lines.push(`… ${entries.length - 500} more`); }
-	return { content: lines.join('\n') || '(empty)', summary: vscode.workspace.asRelativePath(uri) };
+	return { content: lines.join('\n') || '(empty)', summary: relPath(uri, ctx.root) };
 }
 
-async function readFile(input: { path: string; start_line?: number; line_count?: number }): Promise<ToolOutput> {
-	const uri = resolvePath(input.path);
+async function readFile(input: { path: string; start_line?: number; line_count?: number }, ctx: ToolContext): Promise<ToolOutput> {
+	const uri = resolvePath(input.path, ctx.root);
 	const text = await readSnapshot(uri);
 	if (text === undefined) { return { content: `File not found: ${input.path}`, isError: true, summary: input.path }; }
 	const lines = text.split('\n');
@@ -252,12 +260,13 @@ async function readFile(input: { path: string; start_line?: number; line_count?:
 	let out = slice.map((l, i) => `${String(start + i).padStart(width)}| ${l}`).join('\n');
 	const end = start + slice.length - 1;
 	if (end < lines.length) { out += `\n… (${lines.length} lines total; continue with start_line=${end + 1})`; }
-	return { content: truncate(out), summary: `${vscode.workspace.asRelativePath(uri)} L${start}-${end}` };
+	return { content: truncate(out), summary: `${relPath(uri, ctx.root)} L${start}-${end}` };
 }
 
-async function findFiles(input: { glob: string }): Promise<ToolOutput> {
-	const files = await vscode.workspace.findFiles(input.glob, DEFAULT_EXCLUDES_GLOB, 200);
-	const rels = files.map(f => vscode.workspace.asRelativePath(f)).sort();
+async function findFiles(input: { glob: string }, ctx: ToolContext): Promise<ToolOutput> {
+	const pattern = ctx.root ? new vscode.RelativePattern(ctx.root, input.glob) : input.glob;
+	const files = await vscode.workspace.findFiles(pattern, DEFAULT_EXCLUDES_GLOB, 200);
+	const rels = files.map(f => relPath(f, ctx.root)).sort();
 	return { content: rels.join('\n') || 'No files found.', summary: `${input.glob} → ${rels.length}` };
 }
 
@@ -271,7 +280,7 @@ function findRipgrep(): string | undefined {
 }
 
 async function searchText(input: { pattern: string; glob?: string; case_sensitive?: boolean }, ctx: ToolContext): Promise<ToolOutput> {
-	const root = workspaceRoot();
+	const root = ctx.root ?? workspaceRoot();
 	if (!root) { throw new Error('No folder is open.'); }
 	const rg = findRipgrep();
 	if (rg && root.scheme === 'file') {
@@ -291,19 +300,20 @@ async function searchText(input: { pattern: string; glob?: string; case_sensitiv
 	}
 	// Fallback without ripgrep
 	const re = new RegExp(input.pattern, input.case_sensitive ? '' : 'i');
-	const files = await vscode.workspace.findFiles(input.glob ? `**/${input.glob}` : '**/*', DEFAULT_EXCLUDES_GLOB, 3000);
+	const g = input.glob ? `**/${input.glob}` : '**/*';
+	const files = await vscode.workspace.findFiles(ctx.root ? new vscode.RelativePattern(ctx.root, g) : g, DEFAULT_EXCLUDES_GLOB, 3000);
 	const out: string[] = [];
 	for (const f of files) {
 		if (out.length >= 300 || ctx.signal.aborted) { break; }
 		const text = await readSnapshot(f);
 		if (!text || text.includes('\u0000')) { continue; }
-		text.split('\n').forEach((l, i) => { if (out.length < 300 && re.test(l)) { out.push(`${vscode.workspace.asRelativePath(f)}:${i + 1}:${l.slice(0, 300)}`); } });
+		text.split('\n').forEach((l, i) => { if (out.length < 300 && re.test(l)) { out.push(`${relPath(f, ctx.root)}:${i + 1}:${l.slice(0, 300)}`); } });
 	}
 	return { content: out.join('\n') || 'No matches.', summary: `"${input.pattern}" → ${out.length}` };
 }
 
 async function editFile(input: { path: string; old_string: string; new_string: string; replace_all?: boolean }, ctx: ToolContext): Promise<ToolOutput> {
-	const uri = resolvePath(input.path);
+	const uri = resolvePath(input.path, ctx.root);
 	const before = await readSnapshot(uri);
 	if (before === undefined) { return { content: `File not found: ${input.path}. Use write_file to create it.`, isError: true }; }
 	const oldStr = normalizeEol(input.old_string ?? '', before);
@@ -313,38 +323,38 @@ async function editFile(input: { path: string; old_string: string; new_string: s
 	if (count === 0) { return { content: `old_string was not found in ${input.path}. Re-read the file and copy the exact text.`, isError: true, summary: `${input.path}: no match` }; }
 	if (count > 1 && !input.replace_all) { return { content: `old_string matches ${count} places in ${input.path}. Add more surrounding lines to make it unique, or set replace_all.`, isError: true }; }
 	const after = input.replace_all ? before.split(oldStr).join(newStr) : before.replace(oldStr, () => newStr);
-	await ctx.tracker.recordBefore(uri);
+	await ctx.tracker.recordBefore(uri, !ctx.root);
 	await writeText(uri, after);
 	ctx.tracker.notifyChanged();
 	const { added, removed } = lineDiffStats(before, after);
-	return { content: `Edited ${input.path} (+${added} −${removed}).`, summary: `${vscode.workspace.asRelativePath(uri)} +${added} −${removed}`, fileChanged: true };
+	return { content: `Edited ${input.path} (+${added} −${removed}).`, summary: `${relPath(uri, ctx.root)} +${added} −${removed}`, fileChanged: true };
 }
 
 async function writeFile(input: { path: string; content: string }, ctx: ToolContext): Promise<ToolOutput> {
-	const uri = resolvePath(input.path);
+	const uri = resolvePath(input.path, ctx.root);
 	const before = await readSnapshot(uri);
-	await ctx.tracker.recordBefore(uri);
+	await ctx.tracker.recordBefore(uri, !ctx.root);
 	await writeText(uri, input.content ?? '');
 	ctx.tracker.notifyChanged();
 	const { added, removed } = lineDiffStats(before ?? '', input.content ?? '');
 	return {
 		content: `${before === undefined ? 'Created' : 'Overwrote'} ${input.path} (+${added} −${removed}).`,
-		summary: `${vscode.workspace.asRelativePath(uri)} ${before === undefined ? '(new)' : ''} +${added} −${removed}`,
+		summary: `${relPath(uri, ctx.root)} ${before === undefined ? '(new)' : ''} +${added} −${removed}`,
 		fileChanged: true,
 	};
 }
 
 async function deleteFile(input: { path: string }, ctx: ToolContext): Promise<ToolOutput> {
-	const uri = resolvePath(input.path);
+	const uri = resolvePath(input.path, ctx.root);
 	if (await readSnapshot(uri) === undefined) { return { content: `File not found: ${input.path}`, isError: true }; }
-	await ctx.tracker.recordBefore(uri);
+	await ctx.tracker.recordBefore(uri, !ctx.root);
 	await vscode.workspace.fs.delete(uri, { useTrash: false });
 	ctx.tracker.notifyChanged();
-	return { content: `Deleted ${input.path}.`, summary: `${vscode.workspace.asRelativePath(uri)} (deleted)`, fileChanged: true };
+	return { content: `Deleted ${input.path}.`, summary: `${relPath(uri, ctx.root)} (deleted)`, fileChanged: true };
 }
 
 async function runCommand(input: { command: string; timeout_seconds?: number }, ctx: ToolContext): Promise<ToolOutput> {
-	const root = workspaceRoot();
+	const root = ctx.root ?? workspaceRoot();
 	if (!root || root.scheme !== 'file') { throw new Error('Commands need a local folder to be open.'); }
 	if (!(await ctx.approveCommand(input.command))) {
 		return { content: 'The user declined to run this command.', isError: true, summary: 'skipped' };
@@ -377,10 +387,10 @@ function slugify(s: string): string {
 async function writePlan(input: { title: string; content: string }, ctx: ToolContext): Promise<ToolOutput> {
 	const title = String(input.title || 'Plan');
 	const rel = `.product/plans/${slugify(title)}.md`;
-	const uri = resolvePath(rel);
+	const uri = resolvePath(rel, ctx.root);
 	let content = String(input.content ?? '');
 	if (!/^#\s/m.test(content.split('\n')[0] ?? '')) { content = `# ${title}\n\n${content}`; }
-	await ctx.tracker.recordBefore(uri);
+	await ctx.tracker.recordBefore(uri, !ctx.root);
 	await writeText(uri, content);
 	ctx.tracker.notifyChanged();
 	ctx.onPlan(uri, title);

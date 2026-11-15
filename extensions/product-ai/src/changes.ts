@@ -82,11 +82,11 @@ export class ChangeTracker implements vscode.TextDocumentContentProvider {
 
 	// ---- recording --------------------------------------------------------
 
-	/** Call before the agent modifies `uri`. */
-	async recordBefore(uri: vscode.Uri): Promise<void> {
+	/** Call before the agent modifies `uri`. Worktree agents pass trackPending=false (they are reviewed as a whole). */
+	async recordBefore(uri: vscode.Uri, trackPending = true): Promise<void> {
 		const key = uri.toString();
 		const needCheckpoint = this.currentCheckpoint && !this.checkpoints.get(this.currentCheckpoint)!.has(key);
-		const needPending = !this.pending.has(key);
+		const needPending = trackPending && !this.pending.has(key);
 		if (!needCheckpoint && !needPending) { return; }
 		const snap = await readSnapshot(uri);
 		if (needCheckpoint) { this.checkpoints.get(this.currentCheckpoint!)!.set(key, snap); }

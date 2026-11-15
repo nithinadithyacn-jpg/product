@@ -62,6 +62,7 @@
 		const sub = document.createElement('span'); sub.className = 'sub';
 		const stats = i.added || i.removed ? `<span class="add">+${i.added}</span> <span class="del">-${i.removed}</span> · ` : '';
 		sub.innerHTML = stats;
+		if (i.worktree) { const w = document.createElement('span'); w.className = 'wt'; w.textContent = i.worktree === 'applied' ? 'applied' : 'worktree'; sub.appendChild(w); }
 		sub.appendChild(document.createTextNode(i.preview || (i.status === 'new' ? 'Not started' : '')));
 		const x = document.createElement('span'); x.className = 'x'; x.textContent = '✕'; x.title = 'Delete';
 		x.addEventListener('click', ev => { ev.stopPropagation(); vscode.postMessage({ type: 'delete', id: i.id }); });

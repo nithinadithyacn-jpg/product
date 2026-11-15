@@ -142,3 +142,17 @@ kbd { font-family: var(--sans); font-size: 11px; padding: 1px 6px; border-radius
 .menu .item .dir { color: var(--faint); font-size: 11.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; direction: rtl; text-align: left; }
 .menu .item.active { background: var(--surface-2); }
 .menu .none { padding: 6px 8px; color: var(--muted); font-size: 12px; }
+
+/* image attachments */
+#attachments { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 6px; }
+#attachments .thumb { position: relative; width: 52px; height: 52px; border-radius: 8px; overflow: hidden; border: 1px solid var(--border); }
+#attachments .thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+#attachments .thumb .x { position: absolute; top: 2px; right: 2px; width: 16px; height: 16px; border-radius: 50%; font-size: 9px; background: rgba(0,0,0,.65); color: #fff; display: grid; place-items: center; }
+#composer .box.drag { border-color: var(--fg); border-style: dashed; }
+.prompt .thumbs { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 8px; }
+.prompt .thumbs img { height: 64px; border-radius: 6px; border: 1px solid var(--border); }
+
+/* worktree bar */
+#worktree { display: flex; align-items: center; gap: 4px; margin: 0 14px 6px; padding: 5px 6px 5px 10px; border: 1px solid var(--border); border-radius: 9px; background: var(--surface); font-size: 12px; }
+#worktree .info { flex: 1; color: var(--fg-2); font-family: var(--mono); font-size: 11.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#worktree .btn:disabled { opacity: .4; cursor: default; }

@@ -16,6 +16,11 @@
 	const titleEl = $('title');
 	const statusEl = $('status');
 	const mentionsEl = $('mentions');
+	const attachEl = $('attachments');
+	const whereSel = /** @type {HTMLSelectElement} */ ($('where'));
+	const wherePill = $('wherePill');
+	const worktreeEl = $('worktree');
+	/** @type {{mediaType:string,data:string,thumb:string}[]} */ let images = [];
 
 	const FILE_TOOLS = new Set(['edit_file', 'write_file', 'delete_file', 'write_plan']);
 	const FILE_ICON = '<svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.2"><path d="M4 1.5h5.2L12.5 4.8V14a.5.5 0 0 1-.5.5H4a.5.5 0 0 1-.5-.5V2a.5.5 0 0 1 .5-.5z"/><path d="M9 1.5V5h3.5"/></svg>';
@@ -64,12 +69,76 @@
 
 	function send() {
 		const t = input.value.trim();
-		if (!t || running) { return; }
-		vscode.postMessage({ type: 'send', text: t, mode: modeSel.value });
+		if ((!t && !images.length) || running) { return; }
+		vscode.postMessage({ type: 'send', text: t || 'See the attached image.', mode: modeSel.value, images, where: wherePill.hidden ? 'local' : whereSel.value });
+		if (whereSel.value === 'best') { return; } // the extension asks which models first
+		images = [];
+		renderAttachments();
 		input.value = '';
 		autoGrow();
 		mentionsEl.hidden = true;
 		commandList = [];
+	}
+
+	// ------------------------------------------------------------ images (paste / drop)
+	const MAX_BYTES = 5 * 1024 * 1024;
+	input.addEventListener('paste', e => {
+		const files = [...(e.clipboardData?.files || [])].filter(f => f.type.startsWith('image/'));
+		if (files.length) { e.preventDefault(); files.forEach(addImage); }
+	});
+	const box = /** @type {HTMLElement} */ (document.querySelector('#composer .box'));
+	box.addEventListener('dragover', e => { e.preventDefault(); box.classList.add('drag'); });
+	box.addEventListener('dragleave', () => box.classList.remove('drag'));
+	box.addEventListener('drop', e => {
+		e.preventDefault();
+		box.classList.remove('drag');
+		[...(e.dataTransfer?.files || [])].filter(f => f.type.startsWith('image/')).forEach(addImage);
+	});
+
+	function addImage(/** @type {File} */ file) {
+		if (images.length >= 6) { return; }
+		const reader = new FileReader();
+		reader.onload = async () => {
+			let url = String(reader.result);
+			let mediaType = file.type;
+			// Re-encode very large or unusual images as JPEG so they fit model limits.
+			if (file.size > MAX_BYTES || !/^image\/(png|jpeg|gif|webp)$/.test(mediaType)) {
+				url = await resize(url, 1600, 'image/jpeg');
+				mediaType = 'image/jpeg';
+			}
+			const thumb = await resize(url, 160, 'image/jpeg');
+			images.push({ mediaType, data: url.slice(url.indexOf(',') + 1), thumb });
+			renderAttachments();
+		};
+		reader.readAsDataURL(file);
+	}
+
+	function resize(/** @type {string} */ url, /** @type {number} */ max, /** @type {string} */ type) {
+		return new Promise(resolve => {
+			const img = new Image();
+			img.onload = () => {
+				const k = Math.min(1, max / Math.max(img.width, img.height));
+				const c = document.createElement('canvas');
+				c.width = Math.max(1, Math.round(img.width * k)); c.height = Math.max(1, Math.round(img.height * k));
+				c.getContext('2d')?.drawImage(img, 0, 0, c.width, c.height);
+				resolve(c.toDataURL(type, 0.85));
+			};
+			img.onerror = () => resolve(url);
+			img.src = url;
+		});
+	}
+
+	function renderAttachments() {
+		attachEl.innerHTML = '';
+		attachEl.hidden = !images.length;
+		images.forEach((im, i) => {
+			const t = el('div', 'thumb');
+			const img = document.createElement('img'); img.src = im.thumb; img.alt = 'Attached image';
+			const x = el('button', 'x'); x.textContent = '✕'; x.title = 'Remove';
+			x.addEventListener('click', () => { images.splice(i, 1); renderAttachments(); });
+			t.append(img, x);
+			attachEl.appendChild(t);
+		});
 	}
 
 	// ------------------------------------------------------------ @ mentions
@@ -188,6 +257,7 @@
 			case 'commands': commandList = m.items; { const sq = slashToken(); if (sq !== null) { renderCommands(sq); } } break;
 			case 'restored': input.value = m.text; autoGrow(); input.focus(); note(`Checkpoint restored. ${m.files} file${m.files === 1 ? '' : 's'} reverted. Edit your message and send again.`); break;
 			case 'setMode': modeSel.value = m.mode; syncModePill(); break;
+			case 'clearInput': input.value = ''; images = []; renderAttachments(); autoGrow(); whereSel.value = 'local'; break;
 			case 'focusInput': input.focus(); break;
 			case 'insertText': input.value = (input.value ? input.value.replace(/\s*$/, ' ') : '') + m.text; autoGrow(); break;
 		}
@@ -211,6 +281,20 @@
 
 	function onHeader(m) {
 		titleEl.textContent = m.title || '';
+		// Where the agent works: choose only before the first message.
+		wherePill.hidden = !m.canWorktree || !m.empty;
+		if (m.empty && m.isolated) { whereSel.value = 'worktree'; }
+		worktreeEl.hidden = !m.worktree;
+		if (m.worktree) {
+			worktreeEl.innerHTML = '';
+			const info = el('span', 'info');
+			info.textContent = (m.worktree.applied ? 'Applied · ' : 'Worktree · ') + m.worktree.branch + (m.model ? ' · ' + m.model : '');
+			info.title = m.worktree.branch;
+			worktreeEl.appendChild(info);
+			const mk = (label, type, cls) => { const b = el('button', 'btn ' + cls); b.textContent = label; b.addEventListener('click', () => vscode.postMessage({ type })); b.disabled = !!m.running; worktreeEl.appendChild(b); };
+			if (!m.worktree.applied) { mk('Open', 'openWorktree', 'text'); mk('Discard', 'discardWorktree', 'text'); mk('Apply', 'applyWorktree', 'primary'); }
+			else { mk('Remove worktree', 'discardWorktree', 'text'); }
+		}
 		running = m.running;
 		sendBtn.hidden = running;
 		stopBtn.hidden = !running;
@@ -247,6 +331,7 @@
 			case 'plan': planCard(e); break;
 			case 'error': errorBox(e.message, e.needsKey); break;
 			case 'done': done(e); break;
+			case 'note': { const n = el('div', 'note'); n.textContent = e.text; (turnEl || messagesEl).appendChild(n); break; }
 		}
 		if (!replay) { scroll(); }
 	}
@@ -283,6 +368,11 @@
 		turnEl.dataset.turn = e.turnId;
 		const p = el('div', 'prompt');
 		p.innerHTML = escapeHtml(e.text).replace(/(^|\s)@([\w./\\-]+[\w])/g, '$1<span class="mention">@$2</span>');
+		if (e.thumbs?.length) {
+			const row = el('div', 'thumbs');
+			for (const src of e.thumbs) { const img = document.createElement('img'); img.src = src; img.alt = 'Attached image'; row.appendChild(img); }
+			p.appendChild(row);
+		}
 		const meta = el('div', 'prompt-meta');
 		if (e.mode && e.mode !== 'agent') { const mm = el('span', ''); mm.textContent = e.mode === 'plan' ? 'Plan' : 'Ask'; meta.appendChild(mm); }
 		const restore = el('button', 'restore');

@@ -56,6 +56,7 @@ export class AgentsViewProvider implements vscode.WebviewViewProvider {
 				status: this.store.status(s),
 				updatedAt: s.updatedAt,
 				preview: s.running ? 'Working…' : s.preview,
+				worktree: s.worktree ? (s.worktree.applied ? 'applied' : 'open') : s.isolated ? 'pending' : undefined,
 				...s.totals,
 			})),
 		});

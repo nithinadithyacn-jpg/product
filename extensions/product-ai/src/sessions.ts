@@ -9,8 +9,10 @@ import * as vscode from 'vscode';
 import { Agent, AgentServices, AgentState } from './agent';
 import { ChangeTracker } from './changes';
 import { Config } from './config';
-import { ChatMessage, PROVIDER_LABELS, ProviderError } from './providers';
-import { Mode, Question } from './tools';
+import { ChatMessage, ImageInput, PROVIDER_LABELS, ProviderError } from './providers';
+import { Mode, Question, workspaceRoot } from './tools';
+import { applyWorktree, commitWorktree, createWorktree, removeWorktree, repoRoot, Worktree } from './git';
+import { modelKey } from './config';
 
 export type UiEvent = { type: string;[k: string]: any };
 export type SessionStatus = 'new' | 'running' | 'review' | 'done' | 'error';
@@ -26,6 +28,9 @@ interface SavedSession {
 	agent: AgentState;
 	files: FileStat[];
 	lastError?: boolean;
+	isolated?: boolean;
+	worktree?: Worktree & { applied?: boolean };
+	modelKey?: string;
 }
 
 const MAX_EVENTS = 3000;
@@ -38,6 +43,9 @@ export class Session {
 	events: UiEvent[] = [];
 	files = new Map<string, FileStat>();
 	lastError = false;
+	isolated = false;
+	worktree?: Worktree & { applied?: boolean };
+	modelKey?: string;
 	agent: Agent;
 	abort?: AbortController;
 	readonly approvals = new Map<string, (ok: boolean) => void>();
@@ -51,7 +59,11 @@ export class Session {
 			this.updatedAt = saved.updatedAt;
 			this.events = saved.events ?? [];
 			this.lastError = !!saved.lastError;
+			this.isolated = !!saved.isolated;
+			this.worktree = saved.worktree;
+			this.modelKey = saved.modelKey;
 			for (const f of saved.files ?? []) { this.files.set(f.uri, f); }
+			if (this.worktree && !this.worktree.applied) { this.agent.setRoot(vscode.Uri.file(this.worktree.path)); }
 		}
 	}
 
@@ -78,6 +90,7 @@ export class SessionStore implements vscode.Disposable {
 	private _currentId: string | undefined;
 	private saveTimer: NodeJS.Timeout | undefined;
 	private readonly file: vscode.Uri;
+	private readonly worktreeDir: string;
 
 	private readonly _onDidChangeList = new vscode.EventEmitter<void>();
 	readonly onDidChangeList = this._onDidChangeList.event;
@@ -89,6 +102,7 @@ export class SessionStore implements vscode.Disposable {
 	constructor(ctx: vscode.ExtensionContext, private readonly config: Config, private readonly tracker: ChangeTracker, private readonly services: AgentServices = {}) {
 		const base = ctx.storageUri ?? vscode.Uri.joinPath(ctx.globalStorageUri, 'no-folder');
 		this.file = vscode.Uri.joinPath(base, 'agent-sessions.json');
+		this.worktreeDir = vscode.Uri.joinPath(ctx.globalStorageUri, 'worktrees').fsPath;
 		tracker.onDidChangeState(() => this._onDidChangeList.fire());
 	}
 
@@ -131,14 +145,61 @@ export class SessionStore implements vscode.Disposable {
 
 	// ---- mutations --------------------------------------------------------
 
-	create(): Session {
+	create(opts: { isolated?: boolean; modelKey?: string; select?: boolean } = {}): Session {
 		// Reuse an untouched session rather than piling up empty ones.
-		const empty = this.list().find(s => !s.events.length && !s.running);
+		const empty = opts.isolated || opts.modelKey ? undefined : this.list().find(s => !s.events.length && !s.running && !s.isolated);
 		const s = empty ?? new Session(`s${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`, this.config, this.tracker, this.services);
+		s.isolated = !!opts.isolated;
+		s.modelKey = opts.modelKey;
 		this.sessions.set(s.id, s);
 		this.prune();
-		this.select(s.id);
+		if (opts.select !== false) { this.select(s.id); } else { this._onDidChangeList.fire(); }
 		return s;
+	}
+
+	/** Same task in parallel isolated worktrees, one per model. */
+	async bestOfN(text: string, mode: Mode, modelKeys: string[], modelText?: string): Promise<void> {
+		const runs = modelKeys.map((key, i) => {
+			const s = this.create({ isolated: true, modelKey: key, select: i === 0 });
+			const m = this.config.models.find(mm => modelKey(mm) === key);
+			s.title = `${makeTitle(text)} · ${m?.label ?? key}`;
+			return this.send(s.id, text, mode, modelText);
+		});
+		await Promise.all(runs);
+	}
+
+	async setIsolated(id: string, isolated: boolean): Promise<void> {
+		const s = this.sessions.get(id);
+		if (!s || s.events.length) { return; }
+		s.isolated = isolated;
+		this._onDidChangeList.fire();
+	}
+
+	async applyWorktree(id: string): Promise<void> {
+		const s = this.sessions.get(id);
+		if (!s?.worktree || s.running) { return; }
+		const res = await applyWorktree(s.worktree);
+		if (res.files.length) {
+			await commitWorktree(s.worktree, `Product agent: ${s.title}`);
+			s.worktree.applied = true;
+		}
+		if (res.ok) {
+			this.emit(s, { type: 'note', text: `${res.message} The branch ${s.worktree.branch} keeps a commit of these changes.` });
+		} else {
+			this.emit(s, { type: 'error', message: res.message });
+		}
+		this._onDidChangeList.fire();
+	}
+
+	async discardWorktree(id: string): Promise<void> {
+		const s = this.sessions.get(id);
+		if (!s?.worktree || s.running) { return; }
+		await removeWorktree(s.worktree, !s.worktree.applied);
+		this.emit(s, { type: 'note', text: s.worktree.applied ? 'Worktree removed (its branch was kept).' : 'Worktree and its branch were discarded.' });
+		s.worktree = undefined;
+		s.isolated = false;
+		s.agent.setRoot(undefined);
+		this._onDidChangeList.fire();
 	}
 
 	select(id: string): void {
@@ -210,10 +271,10 @@ export class SessionStore implements vscode.Disposable {
 
 	// ---- running ----------------------------------------------------------
 
-	async send(id: string, text: string, mode: Mode, modelText?: string): Promise<void> {
+	async send(id: string, text: string, mode: Mode, modelText?: string, images?: (ImageInput & { thumb?: string })[]): Promise<void> {
 		const s = this.sessions.get(id);
-		if (!s || s.running || !text.trim()) { return; }
-		const model = this.config.selectedModel;
+		if (!s || s.running || (!text.trim() && !images?.length)) { return; }
+		const model = (s.modelKey && this.config.models.find(m => modelKey(m) === s.modelKey)) || this.config.selectedModel;
 		if (!model) {
 			this.emit(s, { type: 'error', message: 'No models configured. Add one in Settings → Product AI → Models.' }, false);
 			return;
@@ -223,13 +284,29 @@ export class SessionStore implements vscode.Disposable {
 			return;
 		}
 
-		if (!s.events.length) { s.title = makeTitle(text); }
+		if (!s.events.length && s.title === 'New agent') { s.title = makeTitle(text); }
+		if (s.isolated && !s.worktree) {
+			const root = workspaceRoot();
+			const repo = root?.scheme === 'file' ? await repoRoot(root.fsPath) : undefined;
+			if (!repo) {
+				this.emit(s, { type: 'error', message: 'Worktrees need the open folder to be a git repository with at least one commit.' }, false);
+				return;
+			}
+			try {
+				s.worktree = await createWorktree(repo, this.worktreeDir, makeTitle(text));
+				s.agent.setRoot(vscode.Uri.file(s.worktree.path));
+				this.emit(s, { type: 'note', text: `Working in an isolated worktree on branch ${s.worktree.branch}. Uncommitted changes in your workspace are not included.` });
+			} catch (e: any) {
+				this.emit(s, { type: 'error', message: e?.message ?? String(e) }, false);
+				return;
+			}
+		}
 		const turnId = `t${Date.now().toString(36)}`;
 		const started = Date.now();
 		s.abort = new AbortController();
 		s.lastError = false;
 		const signal = s.abort.signal;
-		this.emit(s, { type: 'user', turnId, text, mode, model: model.label || model.id });
+		this.emit(s, { type: 'user', turnId, text, mode, model: model.label || model.id, thumbs: images?.map(i => i.thumb).filter(Boolean) });
 		this._onDidChangeList.fire();
 
 		try {
@@ -263,7 +340,7 @@ export class SessionStore implements vscode.Disposable {
 					this.emit(s, { type: 'plan', uri: uri.toString(), rel: vscode.workspace.asRelativePath(uri), title });
 					vscode.commands.executeCommand('markdown.showPreview', uri).then(undefined, () => vscode.window.showTextDocument(uri));
 				},
-			}, signal, modelText);
+			}, signal, modelText, images?.map(i => ({ mediaType: i.mediaType, data: i.data })));
 		} catch (e: any) {
 			if (e?.name !== 'AbortError' && !signal.aborted) {
 				const needsKey = e instanceof ProviderError && (e.status === 401 || e.status === 403);
@@ -331,6 +408,7 @@ export class SessionStore implements vscode.Disposable {
 			sessions: this.list().filter(s => s.events.length).map<SavedSession>(s => ({
 				id: s.id, title: s.title, createdAt: s.createdAt, updatedAt: s.updatedAt,
 				events: s.events, files: [...s.files.values()], lastError: s.lastError,
+				isolated: s.isolated, worktree: s.worktree, modelKey: s.modelKey,
 				agent: { turns: s.agent.state.turns, history: compactHistory(s.agent.state.history) },
 			})),
 		};
@@ -349,7 +427,7 @@ function makeTitle(text: string): string {
 
 /** Shrinks large tool outputs before saving; the model only needs the gist of old results. */
 function compactHistory(history: ChatMessage[]): ChatMessage[] {
-	return history.map(m => m.role !== 'tool' ? m : {
+	return history.map(m => m.role === 'user' ? (m.images?.length ? { role: 'user', content: m.content + `\n[${m.images.length} image(s) were attached]` } : m) : m.role !== 'tool' ? m : {
 		role: 'tool',
 		results: m.results.map(r => r.content.length > 4000 ? { ...r, content: r.content.slice(0, 2000) + '\n… (trimmed) …\n' + r.content.slice(-1000) } : r),
 	});

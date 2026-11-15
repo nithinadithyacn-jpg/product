@@ -29,8 +29,13 @@ export interface ToolResult {
 	isError?: boolean;
 }
 
+export interface ImageInput {
+	mediaType: string; // image/png, image/jpeg, image/gif, image/webp
+	data: string;      // base64, no data: prefix
+}
+
 export type ChatMessage =
-	| { role: 'user'; content: string }
+	| { role: 'user'; content: string; images?: ImageInput[] }
 	| { role: 'assistant'; text: string; toolCalls: ToolCall[] }
 	| { role: 'tool'; results: ToolResult[] };
 
@@ -160,7 +165,11 @@ function toAnthropicMessages(messages: ChatMessage[]): any[] {
 	const out: any[] = [];
 	for (const m of messages) {
 		if (m.role === 'user') {
-			out.push({ role: 'user', content: m.content });
+			if (m.images?.length) {
+				out.push({ role: 'user', content: [...m.images.map(i => ({ type: 'image', source: { type: 'base64', media_type: i.mediaType, data: i.data } })), { type: 'text', text: m.content }] });
+			} else {
+				out.push({ role: 'user', content: m.content });
+			}
 		} else if (m.role === 'assistant') {
 			const content: any[] = [];
 			if (m.text) { content.push({ type: 'text', text: m.text }); }
@@ -243,7 +252,11 @@ function toOpenAIMessages(system: string, messages: ChatMessage[]): any[] {
 	const out: any[] = [{ role: 'system', content: system }];
 	for (const m of messages) {
 		if (m.role === 'user') {
-			out.push({ role: 'user', content: m.content });
+			if (m.images?.length) {
+				out.push({ role: 'user', content: [{ type: 'text', text: m.content }, ...m.images.map(i => ({ type: 'image_url', image_url: { url: `data:${i.mediaType};base64,${i.data}` } }))] });
+			} else {
+				out.push({ role: 'user', content: m.content });
+			}
 		} else if (m.role === 'assistant') {
 			const msg: any = { role: 'assistant', content: m.text || null };
 			if (m.toolCalls.length) {
