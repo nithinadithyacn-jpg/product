@@ -447,6 +447,8 @@ export function describeTool(name: string, input: any): { verb: string; target: 
 		case 'ask_questions': return { verb: 'Asked', target: 'questions' };
 		case 'write_plan': return { verb: 'Planned', target: String(input?.title ?? '') };
 		case 'open_browser': return { verb: 'Opened', target: String(input?.url ?? '') };
+		case 'read_browser_console': return { verb: 'Checked', target: 'browser console' };
+		case 'search_codebase': return { verb: 'Searched codebase', target: String(input?.query ?? '') };
 		default: return { verb: name, target: '' };
 	}
 }

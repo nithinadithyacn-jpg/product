@@ -14,6 +14,7 @@ import { SessionStore } from './sessions';
 import { CodebaseIndex } from './codebaseIndex';
 import { McpManager } from './mcp';
 import { TabCompletionProvider } from './tab';
+import { describePicked, ProductBrowser } from './browser';
 
 const LAYOUT_KEY = 'productAi.layoutApplied.v2';
 
@@ -22,7 +23,8 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
 	const tracker = new ChangeTracker();
 	const index = new CodebaseIndex();
 	const mcp = new McpManager();
-	const store = new SessionStore(context, config, tracker, { index, mcp });
+	const browser = new ProductBrowser(context.extensionUri);
+	const store = new SessionStore(context, config, tracker, { index, mcp, browser });
 	await store.load();
 	const chat = new ChatViewProvider(context.extensionUri, config, tracker, store);
 	const agents = new AgentsViewProvider(context.extensionUri, store);
@@ -33,6 +35,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
 		store,
 		index,
 		mcp,
+		browser,
 		new TabCompletionProvider(config),
 		vscode.workspace.registerTextDocumentContentProvider(ORIGINAL_SCHEME, tracker),
 		vscode.window.registerWebviewViewProvider(ChatViewProvider.viewId, chat, { webviewOptions: { retainContextWhenHidden: true } }),
@@ -54,10 +57,12 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
 		vscode.commands.registerCommand('productAi.acceptAll', () => tracker.accept()),
 		vscode.commands.registerCommand('productAi.rejectAll', () => tracker.reject()),
 		vscode.commands.registerCommand('productAi.openBrowser', async (url?: string) => {
-			const target = url ?? await vscode.window.showInputBox({ title: 'Open in browser', value: 'http://localhost:3000', prompt: 'URL to open beside the editor' });
-			if (target) { await vscode.commands.executeCommand('simpleBrowser.show', /^https?:\/\//i.test(target) ? target : `http://${target}`); }
+			const target = url ?? await vscode.window.showInputBox({ title: 'Open in Product Browser', value: browser.currentUrl ?? 'http://localhost:3000', prompt: 'Local dev server URL (Design mode and console capture work for localhost)' });
+			if (target) { await browser.open(target); }
 		}),
 	);
+
+	browser.setPickHandler(el => { chat.focus(describePicked(el)); });
 
 	installCli(context);
 

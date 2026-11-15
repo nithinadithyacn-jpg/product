@@ -10,10 +10,12 @@ import { Mode, Question, resolvePath, runTool, toolSpecsFor, workspaceRoot } fro
 import { Config } from './config';
 import type { CodebaseIndex } from './codebaseIndex';
 import type { McpManager } from './mcp';
+import type { ProductBrowser } from './browser';
 
 export interface AgentServices {
 	index?: CodebaseIndex;
 	mcp?: McpManager;
+	browser?: ProductBrowser;
 	/** Working folder override (git worktree). */
 	root?: vscode.Uri;
 }
@@ -107,6 +109,7 @@ export class Agent {
 					approveMcp: (label, args) => ui.approveCommand(call.id, args, `Use ${label}?`),
 					index: this.services.index,
 					mcp: this.services.mcp,
+					browser: this.services.browser,
 					root: this.services.root,
 					askQuestions: qs => ui.askQuestions(call.id, qs),
 					onPlan: (uri, title) => { planUri = uri; ui.planReady(uri, title); },

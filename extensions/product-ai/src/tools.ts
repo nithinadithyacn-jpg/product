@@ -10,6 +10,7 @@ import { ToolSpec } from './providers';
 import { ChangeTracker, lineDiffStats, readSnapshot, writeText } from './changes';
 import type { CodebaseIndex } from './codebaseIndex';
 import type { McpManager } from './mcp';
+import type { ProductBrowser } from './browser';
 
 export interface ToolContext {
 	tracker: ChangeTracker;
@@ -24,6 +25,7 @@ export interface ToolContext {
 	approveMcp: (label: string, args: string) => Promise<boolean>;
 	index?: CodebaseIndex;
 	mcp?: McpManager;
+	browser?: ProductBrowser;
 	/** Folder the agent works in (a git worktree for isolated agents). Defaults to the workspace root. */
 	root?: vscode.Uri;
 }
@@ -173,8 +175,14 @@ const WRITE_PLAN_SPEC: ToolSpec = {
 
 const OPEN_BROWSER_SPEC: ToolSpec = {
 	name: 'open_browser',
-	description: 'Open a URL (e.g. http://localhost:3000) in the built-in browser beside the editor so the user can see the running app.',
+	description: 'Open a URL (e.g. http://localhost:3000) in Product Browser beside the editor so the user can see the running app. For localhost pages, console errors become readable with read_browser_console.',
 	parameters: { type: 'object', properties: { url: { type: 'string' } }, required: ['url'] },
+};
+
+const BROWSER_CONSOLE_SPEC: ToolSpec = {
+	name: 'read_browser_console',
+	description: 'Read recent console errors and warnings (including uncaught exceptions) from the page open in Product Browser. Use after opening or reloading the app to check it runs cleanly.',
+	parameters: { type: 'object', properties: { limit: { type: 'integer', description: 'Max entries (default 30)' } } },
 };
 
 export type Mode = 'agent' | 'plan' | 'ask';
@@ -183,7 +191,7 @@ export function toolSpecsFor(mode: Mode, mcp?: McpManager): ToolSpec[] {
 	const readOnly = TOOL_SPECS.filter(t => READ_ONLY_TOOLS.includes(t.name));
 	const external = mcp?.specs(mode !== 'agent') ?? [];
 	switch (mode) {
-		case 'agent': return [...TOOL_SPECS, ASK_QUESTIONS_SPEC, OPEN_BROWSER_SPEC, ...external];
+		case 'agent': return [...TOOL_SPECS, ASK_QUESTIONS_SPEC, OPEN_BROWSER_SPEC, BROWSER_CONSOLE_SPEC, ...external];
 		case 'plan': return [...readOnly, ASK_QUESTIONS_SPEC, WRITE_PLAN_SPEC, ...external];
 		case 'ask': return [...readOnly, ...external];
 	}
@@ -227,6 +235,11 @@ export async function runTool(name: string, input: any, ctx: ToolContext): Promi
 			case 'ask_questions': return await askQuestions(input, ctx);
 			case 'write_plan': return await writePlan(input, ctx);
 			case 'open_browser': return await openBrowser(input);
+			case 'read_browser_console': {
+				const logs = ctx.browser?.recentConsole(Math.min(200, input?.limit ?? 30)) ?? [];
+				if (!logs.length) { return { content: ctx.browser?.currentUrl ? 'No console errors or warnings captured.' : 'Product Browser is not open. Use open_browser first.', summary: '0 entries' }; }
+				return { content: truncate(logs.map(l => `[${l.level}] ${new Date(l.at).toLocaleTimeString()} ${l.text}`).join('\n')), summary: `${logs.length} entries` };
+			}
 			case 'search_codebase': return await searchCodebase(input, ctx);
 			default:
 				if (name.startsWith('mcp_') && ctx.mcp) { return await callMcp(name, input, ctx); }
@@ -425,8 +438,8 @@ async function callMcp(name: string, input: any, ctx: ToolContext): Promise<Tool
 async function openBrowser(input: { url: string }): Promise<ToolOutput> {
 	let url = String(input.url ?? '').trim();
 	if (!/^https?:\/\//i.test(url)) { url = `http://${url}`; }
-	await vscode.commands.executeCommand('simpleBrowser.show', url);
-	return { content: `Opened ${url} in the built-in browser.`, summary: url };
+	await vscode.commands.executeCommand('productAi.openBrowser', url);
+	return { content: `Opened ${url} in Product Browser.`, summary: url };
 }
 
 // ---------------------------------------------------------------------------
