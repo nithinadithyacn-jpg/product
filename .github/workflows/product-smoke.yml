@@ -1,0 +1,79 @@
+name: Smoke test Product AI
+
+# Starts a real Product window on Linux (under a virtual display), loads the Product AI
+# extension and runs an agent task end to end against a mock model.
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'extensions/product-ai/**'
+      - '.github/workflows/product-smoke.yml'
+
+jobs:
+  smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install system packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y xvfb libx11-dev libxkbfile-dev libsecret-1-dev libkrb5-dev libgtk-3-0 libnss3 libgbm1 libxss1 libasound2t64 || \
+          sudo apt-get install -y xvfb libx11-dev libxkbfile-dev libsecret-1-dev libkrb5-dev libgtk-3-0 libnss3 libgbm1 libxss1 libasound2
+
+      - name: Install pnpm
+        run: npm install -g "pnpm@$(node -p "require('./package.json').packageManager.split('@')[1]")"
+
+      - name: Locate pnpm store
+        id: pnpm-store
+        run: echo "path=$(pnpm store path --silent)" >> "$GITHUB_OUTPUT"
+
+      - name: Cache pnpm store
+        uses: actions/cache@v4
+        with:
+          path: ${{ steps.pnpm-store.outputs.path }}
+          key: pnpm-store-linux-x64-${{ hashFiles('pnpm-lock.yaml') }}
+          restore-keys: pnpm-store-linux-x64-
+
+      - name: Apply Product branding
+        run: node product-brand/brand.mjs
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+        env:
+          PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
+
+      - name: Compile
+        run: pnpm run compile-client
+
+      - name: Download Electron
+        run: pnpm run electron
+
+      - name: Run smoke test
+        run: |
+          mkdir -p /tmp/ws && echo "# smoke workspace" > /tmp/ws/README.md
+          xvfb-run -a ./scripts/code.sh /tmp/ws \
+            --extensionDevelopmentPath="$PWD/extensions/product-ai" \
+            --extensionTestsPath="$PWD/extensions/product-ai/test-smoke" \
+            --user-data-dir=/tmp/product-ud --extensions-dir=/tmp/product-ext \
+            --disable-workspace-trust --skip-welcome --skip-release-notes \
+            --no-sandbox --disable-gpu --disable-dev-shm-usage 2>&1 | tee /tmp/smoke.log
+          grep -q "Product smoke test passed" /tmp/smoke.log
+
+      - name: Upload logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: smoke-logs
+          path: /tmp/smoke.log
