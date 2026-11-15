@@ -312,7 +312,8 @@ Registry.as<IConfigurationRegistry>(ConfigurationExtensions.Configuration)
 			[VerifyExtensionSignatureConfigKey]: {
 				type: 'boolean',
 				description: localize('extensions.verifySignature', "When enabled, extensions are verified to be signed before getting installed."),
-				default: true,
+				// Product: signature verification needs Microsoft's proprietary vsce-sign module, which open-source builds do not ship.
+				default: false,
 				scope: ConfigurationScope.APPLICATION,
 				included: isNative
 			},
