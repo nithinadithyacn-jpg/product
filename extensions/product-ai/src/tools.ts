@@ -14,6 +14,16 @@ export interface ToolContext {
 	signal: AbortSignal;
 	/** Ask the user to approve a shell command. Resolves true to run it. */
 	approveCommand: (command: string) => Promise<boolean>;
+	/** Show clarifying questions and wait for the answers. */
+	askQuestions: (questions: Question[]) => Promise<string>;
+	/** Called when a plan file has been written. */
+	onPlan: (uri: vscode.Uri, title: string) => void;
+}
+
+export interface Question {
+	question: string;
+	options: string[];
+	allow_multiple?: boolean;
 }
 
 export interface ToolOutput {
@@ -26,9 +36,9 @@ export interface ToolOutput {
 
 const MAX_READ_LINES = 800;
 const MAX_OUTPUT_CHARS = 30_000;
-const DEFAULT_EXCLUDES = '**/{node_modules,.git,out,dist,build,.next,.venv,venv,__pycache__,target}/**';
+export const DEFAULT_EXCLUDES_GLOB = '**/{node_modules,.git,out,dist,build,.next,.venv,venv,__pycache__,target}/**';
 
-const READ_ONLY_TOOLS = new Set(['list_dir', 'read_file', 'find_files', 'search_text']);
+const READ_ONLY_TOOLS = ['list_dir', 'read_file', 'find_files', 'search_text'];
 
 export const TOOL_SPECS: ToolSpec[] = [
 	{
@@ -105,8 +115,57 @@ export const TOOL_SPECS: ToolSpec[] = [
 	},
 ];
 
-export function toolSpecsFor(mode: 'agent' | 'ask'): ToolSpec[] {
-	return mode === 'agent' ? TOOL_SPECS : TOOL_SPECS.filter(t => READ_ONLY_TOOLS.has(t.name));
+const ASK_QUESTIONS_SPEC: ToolSpec = {
+	name: 'ask_questions',
+	description: 'Ask the user 1-4 short multiple-choice clarifying questions and wait for the answers. Use only when a decision genuinely changes what you build; otherwise make a sensible choice.',
+	parameters: {
+		type: 'object',
+		properties: {
+			questions: {
+				type: 'array',
+				items: {
+					type: 'object',
+					properties: {
+						question: { type: 'string' },
+						options: { type: 'array', items: { type: 'string' }, description: '2-5 concise options' },
+						allow_multiple: { type: 'boolean' },
+					},
+					required: ['question', 'options'],
+				},
+			},
+		},
+		required: ['questions'],
+	},
+};
+
+const WRITE_PLAN_SPEC: ToolSpec = {
+	name: 'write_plan',
+	description: 'Save the implementation plan as Markdown in .product/plans/. Include a short overview, the approach, and a "## Tasks" section with "- [ ] task" checklist items, each a concrete change naming the files involved.',
+	parameters: {
+		type: 'object',
+		properties: {
+			title: { type: 'string', description: 'Short plan title, e.g. "Mission control view"' },
+			content: { type: 'string', description: 'Full Markdown content of the plan' },
+		},
+		required: ['title', 'content'],
+	},
+};
+
+const OPEN_BROWSER_SPEC: ToolSpec = {
+	name: 'open_browser',
+	description: 'Open a URL (e.g. http://localhost:3000) in the built-in browser beside the editor so the user can see the running app.',
+	parameters: { type: 'object', properties: { url: { type: 'string' } }, required: ['url'] },
+};
+
+export type Mode = 'agent' | 'plan' | 'ask';
+
+export function toolSpecsFor(mode: Mode): ToolSpec[] {
+	const readOnly = TOOL_SPECS.filter(t => READ_ONLY_TOOLS.includes(t.name));
+	switch (mode) {
+		case 'agent': return [...TOOL_SPECS, ASK_QUESTIONS_SPEC, OPEN_BROWSER_SPEC];
+		case 'plan': return [...readOnly, ASK_QUESTIONS_SPEC, WRITE_PLAN_SPEC];
+		case 'ask': return readOnly;
+	}
 }
 
 export function workspaceRoot(): vscode.Uri | undefined {
@@ -138,6 +197,9 @@ export async function runTool(name: string, input: any, ctx: ToolContext): Promi
 			case 'write_file': return await writeFile(input, ctx);
 			case 'delete_file': return await deleteFile(input, ctx);
 			case 'run_command': return await runCommand(input, ctx);
+			case 'ask_questions': return await askQuestions(input, ctx);
+			case 'write_plan': return await writePlan(input, ctx);
+			case 'open_browser': return await openBrowser(input);
 			default: return { content: `Unknown tool: ${name}`, isError: true };
 		}
 	} catch (e: any) {
@@ -172,7 +234,7 @@ async function readFile(input: { path: string; start_line?: number; line_count?:
 }
 
 async function findFiles(input: { glob: string }): Promise<ToolOutput> {
-	const files = await vscode.workspace.findFiles(input.glob, DEFAULT_EXCLUDES, 200);
+	const files = await vscode.workspace.findFiles(input.glob, DEFAULT_EXCLUDES_GLOB, 200);
 	const rels = files.map(f => vscode.workspace.asRelativePath(f)).sort();
 	return { content: rels.join('\n') || 'No files found.', summary: `${input.glob} → ${rels.length}` };
 }
@@ -207,7 +269,7 @@ async function searchText(input: { pattern: string; glob?: string; case_sensitiv
 	}
 	// Fallback without ripgrep
 	const re = new RegExp(input.pattern, input.case_sensitive ? '' : 'i');
-	const files = await vscode.workspace.findFiles(input.glob ? `**/${input.glob}` : '**/*', DEFAULT_EXCLUDES, 3000);
+	const files = await vscode.workspace.findFiles(input.glob ? `**/${input.glob}` : '**/*', DEFAULT_EXCLUDES_GLOB, 3000);
 	const out: string[] = [];
 	for (const f of files) {
 		if (out.length >= 300 || ctx.signal.aborted) { break; }
@@ -273,6 +335,41 @@ async function runCommand(input: { command: string; timeout_seconds?: number }, 
 	out = truncate(out.trim() || '(no output)', 12_000);
 	const status = timedOut ? `timed out after ${timeout / 1000}s` : `exit code ${code}`;
 	return { content: `$ ${input.command}\n${out}\n[${status}]`, isError: code !== 0, summary: `${input.command} → ${status}` };
+}
+
+async function askQuestions(input: { questions: Question[] }, ctx: ToolContext): Promise<ToolOutput> {
+	const qs = (input.questions ?? []).filter(q => q && q.question).slice(0, 4).map(q => ({
+		question: String(q.question),
+		options: (q.options ?? []).map(String).slice(0, 6),
+		allow_multiple: !!q.allow_multiple,
+	}));
+	if (!qs.length) { return { content: 'No questions given.', isError: true }; }
+	const answers = await ctx.askQuestions(qs);
+	return { content: answers, summary: `${qs.length} question${qs.length === 1 ? '' : 's'}` };
+}
+
+function slugify(s: string): string {
+	return s.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 60) || 'plan';
+}
+
+async function writePlan(input: { title: string; content: string }, ctx: ToolContext): Promise<ToolOutput> {
+	const title = String(input.title || 'Plan');
+	const rel = `.product/plans/${slugify(title)}.md`;
+	const uri = resolvePath(rel);
+	let content = String(input.content ?? '');
+	if (!/^#\s/m.test(content.split('\n')[0] ?? '')) { content = `# ${title}\n\n${content}`; }
+	await ctx.tracker.recordBefore(uri);
+	await writeText(uri, content);
+	ctx.tracker.notifyChanged();
+	ctx.onPlan(uri, title);
+	return { content: `Plan saved to ${rel}. Tell the user it is ready to review and that they can press Build to implement it.`, summary: rel, fileChanged: true };
+}
+
+async function openBrowser(input: { url: string }): Promise<ToolOutput> {
+	let url = String(input.url ?? '').trim();
+	if (!/^https?:\/\//i.test(url)) { url = `http://${url}`; }
+	await vscode.commands.executeCommand('simpleBrowser.show', url);
+	return { content: `Opened ${url} in the built-in browser.`, summary: url };
 }
 
 // ---------------------------------------------------------------------------

@@ -1,0 +1,42 @@
+/* Product AI design tokens: graphite + white, derived from the active theme so light themes work too. */
+:root {
+	--bg: var(--vscode-sideBar-background);
+	--surface: color-mix(in srgb, var(--vscode-foreground) 4%, var(--bg));
+	--surface-2: color-mix(in srgb, var(--vscode-foreground) 7%, var(--bg));
+	--hover: color-mix(in srgb, var(--vscode-foreground) 6%, transparent);
+	--border: color-mix(in srgb, var(--vscode-foreground) 11%, transparent);
+	--border-strong: color-mix(in srgb, var(--vscode-foreground) 20%, transparent);
+	--fg: var(--vscode-foreground);
+	--fg-2: color-mix(in srgb, var(--vscode-foreground) 72%, transparent);
+	--muted: color-mix(in srgb, var(--vscode-foreground) 50%, transparent);
+	--faint: color-mix(in srgb, var(--vscode-foreground) 32%, transparent);
+	--accent: var(--vscode-button-background);
+	--on-accent: var(--vscode-button-foreground);
+	--add: var(--vscode-gitDecoration-addedResourceForeground, #4fae7f);
+	--del: var(--vscode-gitDecoration-deletedResourceForeground, #d65c64);
+	--err: var(--vscode-errorForeground, #e5575f);
+	--radius: 10px;
+	--mono: var(--vscode-editor-font-family, ui-monospace, SFMono-Regular, Menlo, Consolas, monospace);
+	--sans: -apple-system, BlinkMacSystemFont, "Segoe UI Variable Text", "Segoe UI", Inter, system-ui, sans-serif;
+}
+* { box-sizing: border-box; }
+html, body { height: 100%; margin: 0; padding: 0; }
+body { font-family: var(--sans); font-size: 13px; color: var(--fg); background: var(--bg); -webkit-font-smoothing: antialiased; }
+button { font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; }
+input, textarea, select { font: inherit; color: inherit; }
+:focus-visible { outline: 1px solid var(--border-strong); outline-offset: 1px; }
+::-webkit-scrollbar { width: 8px; height: 8px; }
+::-webkit-scrollbar-thumb { background: var(--border); border-radius: 8px; }
+::-webkit-scrollbar-thumb:hover { background: var(--border-strong); }
+[hidden] { display: none !important; }
+.btn { padding: 4px 11px; border-radius: 7px; font-size: 12px; font-weight: 500; border: 1px solid var(--border); background: var(--surface); }
+.btn:hover { background: var(--surface-2); }
+.btn.primary { background: var(--accent); color: var(--on-accent); border-color: transparent; }
+.btn.primary:hover { filter: brightness(1.08); }
+.btn.text { border-color: transparent; background: none; color: var(--fg-2); }
+.btn.text:hover { color: var(--fg); background: var(--hover); }
+.add { color: var(--add); }
+.del { color: var(--del); }
+@keyframes spin { to { transform: rotate(360deg); } }
+@keyframes pulse { 50% { opacity: .35; } }
+.spinner { width: 12px; height: 12px; border-radius: 50%; border: 1.5px solid var(--border-strong); border-top-color: var(--fg); animation: spin .8s linear infinite; flex: none; }

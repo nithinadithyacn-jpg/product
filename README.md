@@ -19,11 +19,9 @@ Product is an AI-native code editor built on the open-source VS Code codebase (C
 - Ctrl+K inline edit with highlighted result; Ctrl+Enter accepts, Ctrl+Backspace rejects
 - Project rules from `.product/rules.md` and `AGENTS.md`; personal rules in settings
 
-**Up next**
+**Phase 1.5: agent workspace (v0.2.0)**: graphite/white themes, Agents view with parallel sessions, Plan mode with questions, @ mentions, built-in browser.
 
-- Phase 2: Tab autocomplete, codebase indexing, @-context, rules, MCP
-- Phase 3: Plan mode, parallel agents (git worktrees), built-in browser, CLI
-- Phase 4: Accounts, billing, model proxy, cloud agents, PR review, enterprise
+Full roadmap: [docs/ROADMAP.md](docs/ROADMAP.md)
 
 ## Get the Windows installer
 

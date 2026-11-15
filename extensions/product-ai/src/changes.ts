@@ -47,6 +47,19 @@ export class ChangeTracker implements vscode.TextDocumentContentProvider {
 		return (this.checkpoints.get(id)?.size ?? 0) > 0;
 	}
 
+	/** Line stats for `uri` comparing the content before turn `id` to now. */
+	async statsSinceCheckpoint(id: string, uri: vscode.Uri): Promise<{ added: number; removed: number; created: boolean; deleted: boolean }> {
+		const cp = this.checkpoints.get(id);
+		const key = uri.toString();
+		const before = cp && cp.has(key) ? cp.get(key) : await readSnapshot(uri);
+		const after = await readSnapshot(uri);
+		return { ...lineDiffStats(before ?? '', after ?? ''), created: before === undefined && after !== undefined, deleted: after === undefined };
+	}
+
+	isPending(uri: vscode.Uri): boolean {
+		return this.pending.has(uri.toString());
+	}
+
 	/** Restores every file to how it was before checkpoint `id`, undoing that turn and all later ones. */
 	async restoreCheckpoint(id: string): Promise<number> {
 		const idx = this.checkpointOrder.indexOf(id);

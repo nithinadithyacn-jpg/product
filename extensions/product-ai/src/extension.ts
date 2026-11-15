@@ -3,41 +3,57 @@
  *--------------------------------------------------------------------------------------------*/
 
 import * as vscode from 'vscode';
-import { Agent } from './agent';
 import { ChangeTracker, ORIGINAL_SCHEME } from './changes';
 import { ChatViewProvider } from './chatView';
+import { AgentsViewProvider } from './agentsView';
 import { Config } from './config';
 import { InlineEditController } from './inlineEdit';
+import { SessionStore } from './sessions';
 
-export function activate(context: vscode.ExtensionContext): void {
+const LAYOUT_KEY = 'productAi.layoutApplied.v2';
+
+export async function activate(context: vscode.ExtensionContext): Promise<void> {
 	const config = new Config(context);
 	const tracker = new ChangeTracker();
-	const agent = new Agent(config, tracker);
-	const chat = new ChatViewProvider(context.extensionUri, config, tracker, agent);
+	const store = new SessionStore(context, config, tracker);
+	await store.load();
+	const chat = new ChatViewProvider(context.extensionUri, config, tracker, store);
+	const agents = new AgentsViewProvider(context.extensionUri, store);
 	const inline = new InlineEditController(config);
 
 	context.subscriptions.push(
 		inline,
+		store,
 		vscode.workspace.registerTextDocumentContentProvider(ORIGINAL_SCHEME, tracker),
 		vscode.window.registerWebviewViewProvider(ChatViewProvider.viewId, chat, { webviewOptions: { retainContextWhenHidden: true } }),
+		vscode.window.registerWebviewViewProvider(AgentsViewProvider.viewId, agents, { webviewOptions: { retainContextWhenHidden: true } }),
 
 		vscode.commands.registerCommand('productAi.openChat', () => {
 			const ed = vscode.window.activeTextEditor;
 			let prefill: string | undefined;
-			if (ed && !ed.selection.isEmpty) {
-				const rel = vscode.workspace.asRelativePath(ed.document.uri);
-				prefill = `About ${rel} lines ${ed.selection.start.line + 1}-${ed.selection.end.line + 1}:\n`;
+			if (ed && !ed.selection.isEmpty && ed.document.uri.scheme === 'file') {
+				prefill = `@${vscode.workspace.asRelativePath(ed.document.uri)} (lines ${ed.selection.start.line + 1}-${ed.selection.end.line + 1}) `;
 			}
 			return chat.focus(prefill);
 		}),
-		vscode.commands.registerCommand('productAi.newChat', () => { chat.newChat(); return chat.focus(); }),
+		vscode.commands.registerCommand('productAi.newChat', () => { store.create(); return chat.focus(); }),
 		vscode.commands.registerCommand('productAi.setApiKey', () => config.promptForApiKey()),
 		vscode.commands.registerCommand('productAi.inlineEdit', () => inline.run()),
 		vscode.commands.registerCommand('productAi.inlineEdit.accept', () => inline.accept()),
 		vscode.commands.registerCommand('productAi.inlineEdit.reject', () => inline.reject()),
 		vscode.commands.registerCommand('productAi.acceptAll', () => tracker.accept()),
 		vscode.commands.registerCommand('productAi.rejectAll', () => tracker.reject()),
+		vscode.commands.registerCommand('productAi.openBrowser', async (url?: string) => {
+			const target = url ?? await vscode.window.showInputBox({ title: 'Open in browser', value: 'http://localhost:3000', prompt: 'URL to open beside the editor' });
+			if (target) { await vscode.commands.executeCommand('simpleBrowser.show', /^https?:\/\//i.test(target) ? target : `http://${target}`); }
+		}),
 	);
+
+	// First run: open the Agents view so Product starts in its agent layout.
+	if (!context.globalState.get<boolean>(LAYOUT_KEY)) {
+		await context.globalState.update(LAYOUT_KEY, true);
+		setTimeout(() => { vscode.commands.executeCommand('workbench.view.extension.productAi').then(undefined, () => undefined); }, 500);
+	}
 }
 
 export function deactivate(): void { }
