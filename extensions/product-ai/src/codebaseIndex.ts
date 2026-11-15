@@ -8,6 +8,8 @@
 
 import * as vscode from 'vscode';
 import { DEFAULT_EXCLUDES_GLOB } from './tools';
+import { blend, cosine, Embedder, EmbeddingConfig, hashText } from './embeddings';
+import type { Config } from './config';
 
 const MAX_FILES = 12_000;
 const MAX_FILE_BYTES = 400_000;
@@ -113,10 +115,15 @@ export class Bm25 {
 	get fileCount(): number { return this.byPath.size; }
 
 	search(query: string, limit = 10): SearchHit[] {
+		return this.rank(this.scores(query), query, limit);
+	}
+
+	/** Raw BM25 scores per chunk id. */
+	scores(query: string): Map<number, number> {
 		const terms = [...new Set(tokenize(query, true))];
-		if (!terms.length || !this.alive) { return []; }
-		const avg = this.totalLen / Math.max(1, this.alive);
 		const scores = new Map<number, number>();
+		if (!terms.length || !this.alive) { return scores; }
+		const avg = this.totalLen / Math.max(1, this.alive);
 		const k1 = 1.2, b = 0.75;
 		for (const t of terms) {
 			const p = this.postings.get(t);
@@ -133,20 +140,27 @@ export class Bm25 {
 			}
 		}
 		// Prefer chunks matching more distinct query terms.
-		const ranked = [...scores.entries()].map(([id, s]) => {
+		for (const [id, sc] of scores) {
 			const c = this.chunks[id];
 			const have = new Set(tokenize(c.text + ' ' + c.path));
 			const covered = terms.filter(t => have.has(t)).length / terms.length;
-			return { id, score: s * (0.5 + covered) };
-		}).sort((a, b2) => b2.score - a.score);
+			scores.set(id, sc * (0.5 + covered));
+		}
+		return scores;
+	}
+
+	/** Turns chunk scores into hits, at most 3 per file. */
+	rank(scores: Map<number, number>, _query: string, limit: number): SearchHit[] {
+		const ranked = [...scores.entries()].sort((a, b2) => b2[1] - a[1]);
 		const out: SearchHit[] = [];
 		const perFile = new Map<string, number>();
-		for (const r of ranked) {
-			const c = this.chunks[r.id];
+		for (const [id, score] of ranked) {
+			const c = this.chunks[id];
+			if (!c.alive) { continue; }
 			const n = perFile.get(c.path) ?? 0;
 			if (n >= 3) { continue; }
 			perFile.set(c.path, n + 1);
-			out.push({ path: c.path, start: c.start, end: c.end, score: r.score, text: c.text });
+			out.push({ path: c.path, start: c.start, end: c.end, score, text: c.text });
 			if (out.length >= limit) { break; }
 		}
 		return out;
@@ -164,10 +178,13 @@ export class Bm25 {
 export class CodebaseIndex implements vscode.Disposable {
 	private readonly bm25 = new Bm25();
 	private building?: Promise<void>;
+	private embedder?: Embedder;
+	private embedding?: Promise<void>;
+	private embedAbort?: AbortController;
 	private readonly disposables: vscode.Disposable[] = [];
 	private readonly status: vscode.StatusBarItem;
 
-	constructor() {
+	constructor(private readonly config?: Config, private readonly cacheDir?: string) {
 		this.status = vscode.window.createStatusBarItem('productAi.index', vscode.StatusBarAlignment.Right, 99);
 		this.status.name = 'Product Index';
 		this.status.command = 'productAi.index.rebuild';
@@ -177,8 +194,36 @@ export class CodebaseIndex implements vscode.Disposable {
 			watcher.onDidChange(u => this.update(u)),
 			watcher.onDidCreate(u => this.update(u)),
 			watcher.onDidDelete(u => { this.bm25.removeFile(vscode.workspace.asRelativePath(u)); }),
-			vscode.commands.registerCommand('productAi.index.rebuild', () => { this.building = undefined; return this.ensure(); }),
+			vscode.commands.registerCommand('productAi.index.rebuild', () => { this.building = undefined; this.embedding = undefined; return this.ensure(); }),
+			vscode.workspace.onDidChangeConfiguration(e => { if (e.affectsConfiguration('productAi.index.embeddings')) { this.embedAbort?.abort(); this.embedder = undefined; this.embedding = undefined; this.startEmbeddings(); } }),
 		);
+	}
+
+	private embeddingConfig(): EmbeddingConfig {
+		return vscode.workspace.getConfiguration('productAi.index').get<EmbeddingConfig>('embeddings') ?? { provider: 'off' };
+	}
+
+	/** Embeds every chunk in the background when embeddings are enabled. */
+	private startEmbeddings(): void {
+		const cfg = this.embeddingConfig();
+		if (!cfg || cfg.provider === 'off' || !this.cacheDir || !this.config || this.embedding) { return; }
+		this.embedding = (async () => {
+			const key = cfg.provider === 'ollama' ? undefined : await this.config!.getApiKey(cfg.provider as 'openai' | 'gemini');
+			if (cfg.provider !== 'ollama' && !key) { this.status.tooltip = `Embeddings need a ${cfg.provider} API key.`; return; }
+			const emb = new Embedder(cfg, key, this.cacheDir!);
+			this.embedAbort = new AbortController();
+			const items = this.bm25.chunks.filter(c => c.alive).map(c => ({ hash: hashText(c.path + '\n' + c.text), text: `${c.path}\n${c.text}` }));
+			try {
+				await emb.ensure(items, this.embedAbort.signal, (done, total) => { this.status.text = `$(sync~spin) Embedding ${Math.round(done / total * 100)}%`; });
+				this.embedder = emb;
+				this.status.text = `$(database) ${this.bm25.fileCount}`;
+				this.status.tooltip = `Product codebase index: ${this.bm25.fileCount} files, semantic search on (${cfg.provider} · ${emb.model}). Click to rebuild.`;
+			} catch (e: any) {
+				this.status.text = `$(database) ${this.bm25.fileCount}`;
+				this.status.tooltip = `Embeddings failed: ${e?.message ?? e}. Keyword search still works.`;
+				this.embedding = undefined;
+			}
+		})();
 	}
 
 	dispose(): void { this.disposables.forEach(d => d.dispose()); }
@@ -202,6 +247,7 @@ export class CodebaseIndex implements vscode.Disposable {
 		}
 		this.status.text = `$(database) ${this.bm25.fileCount}`;
 		this.status.tooltip = `Product codebase index: ${this.bm25.fileCount} files, built in ${((Date.now() - started) / 1000).toFixed(1)}s. Click to rebuild.`;
+		this.startEmbeddings();
 	}
 
 	private async indexFile(uri: vscode.Uri): Promise<void> {
@@ -222,6 +268,20 @@ export class CodebaseIndex implements vscode.Disposable {
 
 	async search(query: string, limit: number): Promise<SearchHit[]> {
 		await this.ensure();
-		return this.bm25.search(query, limit);
+		const lexical = this.bm25.scores(query);
+		const emb = this.embedder;
+		if (!emb) { return this.bm25.rank(lexical, query, limit); }
+		let qv: Float32Array | undefined;
+		try { qv = await emb.embedQuery(query); } catch { /* fall back to keywords */ }
+		if (!qv) { return this.bm25.rank(lexical, query, limit); }
+		const vector = new Map<number, number>();
+		this.bm25.chunks.forEach((c, id) => {
+			if (!c.alive) { return; }
+			const v = emb.get(hashText(c.path + '\n' + c.text));
+			if (v && v.length === qv!.length) { vector.set(id, cosine(qv!, v)); }
+		});
+		// Keep only the strongest vector matches so weak similarities don't drown keyword hits.
+		const top = new Map([...vector.entries()].sort((a, b) => b[1] - a[1]).slice(0, 200));
+		return this.bm25.rank(blend(lexical, top), query, limit);
 	}
 }

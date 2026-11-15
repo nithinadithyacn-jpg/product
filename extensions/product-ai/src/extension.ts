@@ -22,7 +22,7 @@ const LAYOUT_KEY = 'productAi.layoutApplied.v2';
 export async function activate(context: vscode.ExtensionContext): Promise<void> {
 	const config = new Config(context);
 	const tracker = new ChangeTracker();
-	const index = new CodebaseIndex();
+	const index = new CodebaseIndex(config, vscode.Uri.joinPath(context.globalStorageUri, 'index').fsPath);
 	const mcp = new McpManager();
 	const browser = new ProductBrowser(context.extensionUri);
 	const store = new SessionStore(context, config, tracker, { index, mcp, browser });

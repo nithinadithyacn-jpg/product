@@ -397,6 +397,30 @@
           "type": "boolean",
           "default": false,
           "description": "Let the agent call MCP tools without asking each time (read-only tools never ask)."
+        },
+        "productAi.index.embeddings": {
+          "type": "object",
+          "default": {
+            "provider": "off"
+          },
+          "markdownDescription": "Semantic search for the codebase index. Off by default (keyword search always works offline). Options: `{\"provider\": \"openai\"}` (text-embedding-3-small), `{\"provider\": \"gemini\"}`, or free and local `{\"provider\": \"ollama\", \"model\": \"nomic-embed-text\"}`. Embeddings are cached so unchanged code is embedded once.",
+          "properties": {
+            "provider": {
+              "type": "string",
+              "enum": [
+                "off",
+                "openai",
+                "gemini",
+                "ollama"
+              ]
+            },
+            "model": {
+              "type": "string"
+            },
+            "baseUrl": {
+              "type": "string"
+            }
+          }
         }
       }
     },

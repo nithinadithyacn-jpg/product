@@ -29,6 +29,7 @@ Product is an AI-native code editor built on Code - OSS. Design language: graphi
 - Rules: `.product/rules/*.md` with `globs` / `alwaysApply` frontmatter, applied by active and @-mentioned files
 - / commands: /plan /ask /fix /test /explain /review /commit /rules, plus team commands from `.product/commands/*.md`
 - Editor problems (errors/warnings) included in the agent's context
+- Optional semantic search (`productAi.index.embeddings`: OpenAI, Gemini or local Ollama), cached on disk and blended with keyword ranking
 
 **Phase 3a · Parallel agents** (v0.3.0)
 - Worktrees: start an agent in an isolated git worktree (composer → Worktree); Apply merges back per file with a 3-way merge that keeps your uncommitted edits, conflicts get markers; branch keeps a commit
@@ -41,7 +42,6 @@ Product is an AI-native code editor built on Code - OSS. Design language: graphi
 ## Next
 
 **Phase 2.5 · Later intelligence upgrades**
-- Embeddings (OpenAI / Gemini / Ollama) blended with the lexical index
 - Tab next-edit prediction (jump to the next likely edit)
 
 **Phase 3 · Agent workbench**
