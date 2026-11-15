@@ -31,6 +31,11 @@ Product is an AI-native code editor built on Code - OSS. Design language: graphi
 - Editor problems (errors/warnings) included in the agent's context
 - Optional semantic search (`productAi.index.embeddings`: OpenAI, Gemini or local Ollama), cached on disk and blended with keyword ranking
 
+**Quality and settings** (after v0.3.0)
+- Product AI Settings page: providers and keys, model list, default model, Tab model, semantic search, agent behaviour, personal rules, MCP status
+- Linux CI smoke test: starts a real Product window, runs an agent task end to end against a mock model and checks review/reject, Agents Window, Product Browser and the index
+- Fix: agent waits for file stats before finishing (status and diff counts are final)
+
 **Phase 3a · Parallel agents** (v0.3.0)
 - Worktrees: start an agent in an isolated git worktree (composer → Worktree); Apply merges back per file with a 3-way merge that keeps your uncommitted edits, conflicts get markers; branch keeps a commit
 - Best of N: run one task with several models at once, each in its own worktree, compare in the Agents list and apply the winner
@@ -47,7 +52,7 @@ Product is an AI-native code editor built on Code - OSS. Design language: graphi
 **Phase 3 · Agent workbench**
 - Browser: network capture, screenshots for the agent
 
-**Phase 4 · Platform**
+**Phase 4 · Platform** (needs your decisions first, see [PHASE4_DECISIONS.md](PHASE4_DECISIONS.md))
 - Accounts, subscriptions and a model proxy (no API key needed)
 - Cloud agents: run sessions in containers, hand off from desktop ("move to cloud")
 - PR review bot for GitHub; Slack app to start agents from a thread
