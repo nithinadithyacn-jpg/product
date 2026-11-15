@@ -21,7 +21,7 @@ Product is an AI-native code editor built on the open-source VS Code codebase (C
 
 **Phase 1.5: agent workspace (v0.2.0)**: graphite/white themes, Agents view with parallel sessions, Plan mode with questions, @ mentions, built-in browser.
 
-Full roadmap: [docs/ROADMAP.md](docs/ROADMAP.md)
+Full roadmap: [docs/ROADMAP.md](docs/ROADMAP.md) · How to use everything: [docs/USER_GUIDE.md](docs/USER_GUIDE.md)
 
 ## Get the Windows installer
 
