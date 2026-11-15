@@ -39,7 +39,7 @@ ${body}
 export class ChatViewProvider implements vscode.WebviewViewProvider {
 	static readonly viewId = 'productAi.chat';
 
-	private view?: vscode.WebviewView;
+	private readonly webviews = new Set<vscode.Webview>();
 	private isGitRepo: boolean | undefined;
 	private fileCache: { at: number; items: string[] } | undefined;
 
@@ -61,7 +61,6 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
 	}
 
 	resolveWebviewView(view: vscode.WebviewView): void {
-		this.view = view;
 		const media = vscode.Uri.joinPath(this.extensionUri, 'media');
 		view.webview.options = { enableScripts: true, localResourceRoots: [media] };
 		view.webview.html = webviewHtml(view.webview, media, 'chat.js', 'chat.css', `
@@ -96,8 +95,15 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
 		</div>
 	</footer>
 </div>`, 'Product AI');
-		view.webview.onDidReceiveMessage(m => this.onMessage(m));
-		view.onDidDispose(() => { this.view = undefined; });
+		const sub = this.attach(view.webview);
+		view.onDidDispose(() => sub.dispose());
+	}
+
+	/** Connects a webview that runs chat.js (the side bar view or the Agents Window). */
+	attach(webview: vscode.Webview): vscode.Disposable {
+		this.webviews.add(webview);
+		const sub = webview.onDidReceiveMessage(m => this.onMessage(m));
+		return { dispose: () => { this.webviews.delete(webview); sub.dispose(); } };
 	}
 
 	async focus(prefill?: string): Promise<void> {
@@ -107,7 +113,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
 	}
 
 	private post(msg: any): void {
-		this.view?.webview.postMessage(msg);
+		for (const w of this.webviews) { w.postMessage(msg); }
 	}
 
 	private async onMessage(m: any): Promise<void> {

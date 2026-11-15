@@ -1,8 +1,8 @@
 // @ts-check
 // Product AI: list of agent sessions.
 (function () {
-	// @ts-ignore
-	const vscode = acquireVsCodeApi();
+	// @ts-ignore  (shared when chat and agents run in the same Agents Window)
+	const vscode = window.__productApi || (window.__productApi = acquireVsCodeApi());
 	const list = /** @type {HTMLElement} */ (document.getElementById('list'));
 	const q = /** @type {HTMLInputElement} */ (document.getElementById('q'));
 	let data = { items: [], current: '', now: Date.now() };

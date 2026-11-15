@@ -129,10 +129,21 @@
         "command": "productAi.index.rebuild",
         "title": "Rebuild Codebase Index",
         "category": "Product AI"
+      },
+      {
+        "command": "productAi.agentsWindow",
+        "title": "Agents Window",
+        "category": "Product AI",
+        "icon": "$(layout-sidebar-left)"
       }
     ],
     "menus": {
       "view/title": [
+        {
+          "command": "productAi.agentsWindow",
+          "when": "view == productAi.sessions",
+          "group": "navigation@0"
+        },
         {
           "command": "productAi.newChat",
           "when": "view == productAi.sessions",
@@ -216,6 +227,11 @@
         "command": "productAi.newChat",
         "key": "ctrl+shift+l",
         "mac": "cmd+shift+l"
+      },
+      {
+        "command": "productAi.agentsWindow",
+        "key": "ctrl+alt+a",
+        "mac": "cmd+alt+a"
       }
     ],
     "configuration": {

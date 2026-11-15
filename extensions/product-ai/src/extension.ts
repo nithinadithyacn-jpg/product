@@ -15,6 +15,7 @@ import { CodebaseIndex } from './codebaseIndex';
 import { McpManager } from './mcp';
 import { TabCompletionProvider } from './tab';
 import { describePicked, ProductBrowser } from './browser';
+import { AgentsWindow } from './agentsWindow';
 
 const LAYOUT_KEY = 'productAi.layoutApplied.v2';
 
@@ -29,9 +30,11 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
 	const chat = new ChatViewProvider(context.extensionUri, config, tracker, store);
 	const agents = new AgentsViewProvider(context.extensionUri, store);
 	const inline = new InlineEditController(config);
+	const agentsWindow = new AgentsWindow(context.extensionUri, chat, agents);
 
 	context.subscriptions.push(
 		inline,
+		agentsWindow,
 		store,
 		index,
 		mcp,
@@ -51,6 +54,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
 		}),
 		vscode.commands.registerCommand('productAi.newChat', () => { store.create(); return chat.focus(); }),
 		vscode.commands.registerCommand('productAi.setApiKey', () => config.promptForApiKey()),
+		vscode.commands.registerCommand('productAi.agentsWindow', () => agentsWindow.toggle()),
 		vscode.commands.registerCommand('productAi.inlineEdit', () => inline.run()),
 		vscode.commands.registerCommand('productAi.inlineEdit.accept', () => inline.accept()),
 		vscode.commands.registerCommand('productAi.inlineEdit.reject', () => inline.reject()),

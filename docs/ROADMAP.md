@@ -35,6 +35,7 @@ Product is an AI-native code editor built on Code - OSS. Design language: graphi
 - Best of N: run one task with several models at once, each in its own worktree, compare in the Agents list and apply the winner
 - Images: paste or drop screenshots/mockups into the composer (Claude, OpenAI, Gemini vision)
 - Product Browser: local dev servers open beside the editor through a proxy; Design mode (Select → click any element → selector, HTML and computed styles go to the agent); console errors captured and readable by the agent (`read_browser_console`); hot reload passes through
+- Agents Window (Ctrl+Alt+A or the button on the Agents view): full-width agent layout with sessions on the left and the conversation centred; files, diffs and Product Browser open beside it
 - Product CLI: `product-agent` in Product's terminal (no Node install needed): interactive session with / commands, @ files, ! shell, or `-p "task" --yes` for scripts; keys from env or `product-agent key <provider>`
 
 ## Next
@@ -44,7 +45,6 @@ Product is an AI-native code editor built on Code - OSS. Design language: graphi
 - Tab next-edit prediction (jump to the next likely edit)
 
 **Phase 3 · Agent workbench**
-- Agents window: full-screen agent layout (sessions | chat | editor or browser)
 - Browser: network capture, screenshots for the agent
 
 **Phase 4 · Platform**

@@ -8,7 +8,7 @@ import { webviewHtml } from './chatView';
 
 export class AgentsViewProvider implements vscode.WebviewViewProvider {
 	static readonly viewId = 'productAi.sessions';
-	private view?: vscode.WebviewView;
+	private readonly webviews = new Set<vscode.Webview>();
 
 	constructor(private readonly extensionUri: vscode.Uri, private readonly store: SessionStore) {
 		store.onDidChangeList(() => this.push());
@@ -18,7 +18,6 @@ export class AgentsViewProvider implements vscode.WebviewViewProvider {
 	}
 
 	resolveWebviewView(view: vscode.WebviewView): void {
-		this.view = view;
 		const media = vscode.Uri.joinPath(this.extensionUri, 'media');
 		view.webview.options = { enableScripts: true, localResourceRoots: [media] };
 		view.webview.html = webviewHtml(view.webview, media, 'agents.js', 'agents.css', `
@@ -26,9 +25,15 @@ export class AgentsViewProvider implements vscode.WebviewViewProvider {
 	<div id="search"><input id="q" type="text" placeholder="Search agents" spellcheck="false"></div>
 	<div id="list"></div>
 </div>`, 'Agents');
-		view.webview.onDidReceiveMessage(m => this.onMessage(m));
+		const sub = this.attach(view.webview);
 		view.onDidChangeVisibility(() => { if (view.visible) { this.push(); } });
-		view.onDidDispose(() => { this.view = undefined; });
+		view.onDidDispose(() => sub.dispose());
+	}
+
+	attach(webview: vscode.Webview): vscode.Disposable {
+		this.webviews.add(webview);
+		const sub = webview.onDidReceiveMessage(m => this.onMessage(m));
+		return { dispose: () => { this.webviews.delete(webview); sub.dispose(); } };
 	}
 
 	private onMessage(m: any): void {
@@ -44,9 +49,9 @@ export class AgentsViewProvider implements vscode.WebviewViewProvider {
 	}
 
 	private push(): void {
-		if (!this.view) { return; }
+		if (!this.webviews.size) { return; }
 		const current = this.store.current;
-		this.view.webview.postMessage({
+		const msg = {
 			type: 'sessions',
 			current: current.id,
 			now: Date.now(),
@@ -59,6 +64,7 @@ export class AgentsViewProvider implements vscode.WebviewViewProvider {
 				worktree: s.worktree ? (s.worktree.applied ? 'applied' : 'open') : s.isolated ? 'pending' : undefined,
 				...s.totals,
 			})),
-		});
+		};
+		for (const w of this.webviews) { w.postMessage(msg); }
 	}
 }

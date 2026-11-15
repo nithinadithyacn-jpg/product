@@ -1,0 +1,13 @@
+/* Agents Window: sessions on the left, conversation centred. */
+body.agents-window { display: grid; grid-template-columns: minmax(220px, 280px) 1fr; height: 100vh; background: var(--vscode-editor-background); }
+body.agents-window #side { display: flex; flex-direction: column; min-height: 0; border-right: 1px solid var(--border); background: var(--vscode-sideBar-background); }
+body.agents-window .side-head { display: flex; align-items: center; justify-content: space-between; padding: 12px 12px 4px 16px; font-weight: 600; font-size: 13px; }
+body.agents-window #list { flex: 1; min-height: 0; }
+body.agents-window #app { --bg: var(--vscode-editor-background); background: var(--bg); min-width: 0; height: 100vh; }
+body.agents-window #app > * { width: 100%; max-width: 860px; margin-left: auto; margin-right: auto; }
+body.agents-window #header { padding: 16px 20px 8px; }
+body.agents-window #title { font-size: 14px; }
+body.agents-window #messages { padding: 4px 20px 20px; }
+body.agents-window #composer { padding: 0 20px 20px; }
+body.agents-window #changes, body.agents-window #worktree { width: auto; max-width: 820px; }
+@media (max-width: 640px) { body.agents-window { grid-template-columns: 1fr; } body.agents-window #side { display: none; } }

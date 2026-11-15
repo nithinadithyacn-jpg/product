@@ -1,8 +1,8 @@
 // @ts-check
 // Product AI chat view (runs inside a VS Code webview).
 (function () {
-	// @ts-ignore
-	const vscode = acquireVsCodeApi();
+	// @ts-ignore  (shared when chat and agents run in the same Agents Window)
+	const vscode = window.__productApi || (window.__productApi = acquireVsCodeApi());
 	const $ = (/** @type {string} */ id) => /** @type {HTMLElement} */ (document.getElementById(id));
 
 	const messagesEl = $('messages');
