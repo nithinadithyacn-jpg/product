@@ -87,7 +87,7 @@ jobs:
       - name: Upload installer
         uses: actions/upload-artifact@v4
         with:
-          name: Product-Windows-x64
+          name: Product-Windows-x64-${{ inputs.release || format('build-{0}', github.run_number) }}
           path: |
             .build/win32-x64/user-setup/*.exe
             Product-win32-x64.zip
