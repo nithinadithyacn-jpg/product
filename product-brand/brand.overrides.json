@@ -1,0 +1,48 @@
+{
+	"$remove": [
+		"voiceWsUrl",
+		"webviewContentExternalBaseUrlTemplate",
+		"enableTelemetry",
+		"aiConfig",
+		"commonlyUsedSettings"
+	],
+	"$removeBuiltInExtensions": [],
+
+	"nameShort": "Product",
+	"nameLong": "Product",
+	"applicationName": "product",
+	"dataFolderName": ".product",
+	"sharedDataFolderName": ".product-shared",
+	"win32MutexName": "productapp",
+	"licenseUrl": "https://github.com/microsoft/vscode/blob/main/LICENSE.txt",
+	"serverApplicationName": "product-server",
+	"serverDataFolderName": ".product-server",
+	"tunnelApplicationName": "product-tunnel",
+	"win32DirName": "Product",
+	"win32NameVersion": "Product",
+	"win32RegValueName": "Product",
+	"win32x64AppId": "{{5EBA39BF-CED9-4FDF-A73B-BDF19F0855C9}",
+	"win32arm64AppId": "{{6F7F942C-C66F-46EC-B4EB-E02FA3D2520A}",
+	"win32x64UserAppId": "{{1B9E9931-B120-417A-8DC4-56553311AC1C}",
+	"win32arm64UserAppId": "{{9C80ED48-BB1D-495B-9188-C620C6A34AE9}",
+	"win32AppUserModelId": "Product.Product",
+	"win32ShellNameShort": "Open with &Product",
+	"win32TunnelServiceMutex": "product-tunnelservice",
+	"win32TunnelMutex": "product-tunnel",
+	"darwinBundleIdentifier": "app.product.editor",
+	"darwinProfileUUID": "FA80E2C4-BAB9-447B-93CD-5968D7112E9F",
+	"darwinProfilePayloadUUID": "170DBC87-A0AB-4E9C-B26C-BAF774998C63",
+	"linuxDesktopName": "app.product.Product",
+	"linuxIconName": "product",
+	"urlProtocol": "product",
+	"reportIssueUrl": "",
+
+	"extensionsGallery": {
+		"serviceUrl": "https://open-vsx.org/vscode/gallery",
+		"itemUrl": "https://open-vsx.org/vscode/item",
+		"extensionUrlTemplate": "https://open-vsx.org/vscode/gallery/{publisher}/{name}/latest",
+		"resourceUrlTemplate": "https://open-vsx.org/vscode/unpkg/{publisher}/{name}/{version}/{path}",
+		"controlUrl": "",
+		"nlsBaseUrl": ""
+	}
+}

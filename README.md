@@ -39,7 +39,7 @@ pnpm run watch            # keep running; compiles on change
 ## Branding
 
 All branding lives in `product-brand/`:
-- `product.overrides.json`: name, IDs, marketplace and removed Microsoft endpoints
+- `brand.overrides.json`: name, IDs, marketplace and removed Microsoft endpoints
 - `brand.mjs`: applies the overrides to `product.json` and `package.json`. Re-run it after every upstream VS Code update.
 - `icon.svg`: source of the app icon (exported to `resources/win32/code.ico` and the PNGs)
 

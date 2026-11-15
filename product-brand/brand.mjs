@@ -11,7 +11,7 @@ const writeJson = (f, v) => fs.writeFileSync(path.join(root, f), JSON.stringify(
 
 // ---- product.json -----------------------------------------------------------
 const product = readJson('product.json');
-const overrides = readJson('product-brand/product.overrides.json');
+const overrides = readJson('product-brand/brand.overrides.json');
 for (const key of overrides.$remove ?? []) delete product[key];
 for (const [k, v] of Object.entries(overrides)) if (!k.startsWith('$')) product[k] = v;
 
