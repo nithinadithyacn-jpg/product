@@ -162,7 +162,7 @@
     "punctuation.definition.comment"
    ],
    "settings": {
-    "foreground": "#626269",
+    "foreground": "#6A9955",
     "fontStyle": "italic"
    }
   },
@@ -176,7 +176,7 @@
     "keyword.operator.expression"
    ],
    "settings": {
-    "foreground": "#ffffff",
+    "foreground": "#C586C0",
     "fontStyle": "bold"
    }
   },
@@ -187,7 +187,7 @@
     "punctuation.definition.string"
    ],
    "settings": {
-    "foreground": "#b9bcb6",
+    "foreground": "#CE9178",
     "fontStyle": "italic"
    }
   },
@@ -197,7 +197,7 @@
     "constant.character.escape"
    ],
    "settings": {
-    "foreground": "#d8d8dc"
+    "foreground": "#D16969"
    }
   },
   {
@@ -208,7 +208,7 @@
     "support.constant"
    ],
    "settings": {
-    "foreground": "#d0d0d6"
+    "foreground": "#B5CEA8"
    }
   },
   {
@@ -219,7 +219,7 @@
     "variable.function"
    ],
    "settings": {
-    "foreground": "#f2f2f5"
+    "foreground": "#DCDCAA"
    }
   },
   {
@@ -232,7 +232,7 @@
     "entity.name.namespace"
    ],
    "settings": {
-    "foreground": "#c7c7ce"
+    "foreground": "#4EC9B0"
    }
   },
   {
@@ -242,7 +242,7 @@
     "variable.other.readwrite"
    ],
    "settings": {
-    "foreground": "#ededf0"
+    "foreground": "#9CDCFE"
    }
   },
   {
@@ -250,7 +250,7 @@
     "variable.parameter"
    ],
    "settings": {
-    "foreground": "#dadade"
+    "foreground": "#9CDCFE"
    }
   },
   {
@@ -262,7 +262,7 @@
     "support.type.property-name.json"
    ],
    "settings": {
-    "foreground": "#cfcfd5"
+    "foreground": "#9CDCFE"
    }
   },
   {
@@ -272,7 +272,7 @@
     "variable.language.self"
    ],
    "settings": {
-    "foreground": "#ffffff",
+    "foreground": "#569CD6",
     "fontStyle": "italic"
    }
   },
@@ -282,7 +282,7 @@
     "punctuation.definition.tag"
    ],
    "settings": {
-    "foreground": "#ffffff"
+    "foreground": "#569CD6"
    }
   },
   {
@@ -290,7 +290,7 @@
     "entity.other.attribute-name"
    ],
    "settings": {
-    "foreground": "#a9a9b0"
+    "foreground": "#9CDCFE"
    }
   },
   {
@@ -300,7 +300,7 @@
     "punctuation.terminator"
    ],
    "settings": {
-    "foreground": "#8e8e95"
+    "foreground": "#D4D4D4"
    }
   },
   {
@@ -309,7 +309,7 @@
     "entity.name.section"
    ],
    "settings": {
-    "foreground": "#f2f2f5",
+    "foreground": "#569CD6",
     "fontStyle": "bold"
    }
   },
@@ -335,7 +335,7 @@
     "markup.fenced_code"
    ],
    "settings": {
-    "foreground": "#b9bcb6"
+    "foreground": "#CE9178"
    }
   },
   {
@@ -343,7 +343,7 @@
     "markup.underline.link"
    ],
    "settings": {
-    "foreground": "#f5f5f7"
+    "foreground": "#3794FF"
    }
   },
   {
@@ -354,5 +354,24 @@
     "foreground": "#e5575f"
    }
   }
- ]
+ ],
+ "semanticTokenColors": {
+  "comment": "#6A9955",
+  "keyword": "#C586C0",
+  "string": "#CE9178",
+  "regexp": "#D16969",
+  "number": "#B5CEA8",
+  "function": "#DCDCAA",
+  "method": "#DCDCAA",
+  "type": "#4EC9B0",
+  "class": "#4EC9B0",
+  "interface": "#4EC9B0",
+  "enum": "#4EC9B0",
+  "typeParameter": "#4EC9B0",
+  "variable": "#9CDCFE",
+  "parameter": "#9CDCFE",
+  "property": "#9CDCFE",
+  "namespace": "#4EC9B0",
+  "enumMember": "#B5CEA8"
+ }
 }
