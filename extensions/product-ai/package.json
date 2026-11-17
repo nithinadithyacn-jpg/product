@@ -436,7 +436,11 @@
       }
     },
     "configurationDefaults": {
-      "chat.disableAIFeatures": true
+      "chat.disableAIFeatures": true,
+      "editor.lineHeight": 24,
+      "editor.padding.top": 12,
+      "editor.padding.bottom": 12,
+      "workbench.tree.indent": 18
     },
     "themes": [
       {
