@@ -347,7 +347,7 @@
           "default": {
             "provider": "auto"
           },
-          "markdownDescription": "Model for Tab completions. `{\"provider\": \"auto\"}` picks Codestral, Claude Haiku or Gemini Flash depending on which API key you have. For a free local model use `{\"provider\": \"ollama\", \"id\": \"qwen2.5-coder:1.5b\"}`.",
+          "markdownDescription": "Model for Tab completions. `{\"provider\": \"auto\"}` picks an available fast model, then falls back to a configured model with a usable provider. For a free local model use `{\"provider\": \"ollama\", \"id\": \"qwen2.5-coder:1.5b\"}`.",
           "properties": {
             "provider": {
               "type": "string",

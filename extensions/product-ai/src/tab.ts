@@ -29,7 +29,7 @@ export class TabCompletionProvider implements vscode.InlineCompletionItemProvide
 		this.disposables.push(
 			this.status,
 			vscode.languages.registerInlineCompletionItemProvider([{ scheme: 'file' }, { scheme: 'untitled' }], this),
-			vscode.workspace.onDidChangeConfiguration(e => { if (e.affectsConfiguration('productAi.tab')) { this.cache.clear(); this.updateStatus(); } }),
+			vscode.workspace.onDidChangeConfiguration(e => { if (e.affectsConfiguration('productAi.tab') || e.affectsConfiguration('productAi.models') || e.affectsConfiguration('editor.inlineSuggest')) { this.cache.clear(); this.updateStatus(); } }),
 			vscode.commands.registerCommand('productAi.tab.menu', () => this.menu()),
 			vscode.commands.registerCommand('productAi.tab.toggle', () => this.toggle()),
 		);
@@ -50,9 +50,10 @@ export class TabCompletionProvider implements vscode.InlineCompletionItemProvide
 		if (cfg.provider && cfg.provider !== 'auto' && cfg.id) {
 			const provider = cfg.provider as ProviderKind;
 			const fim = provider === 'ollama' || (provider === 'mistral' && /codestral/i.test(cfg.id));
-			return { id: cfg.id, label: cfg.id, provider, baseUrl: cfg.baseUrl, fim };
+			const model = { id: cfg.id, label: cfg.id, provider, baseUrl: cfg.baseUrl, fim };
+			return await this.config.hasKeyFor(model) ? model : undefined;
 		}
-		// Auto: a fast model from whichever provider has a key.
+		// Auto: prefer a fast model with a key, then any configured model the user can run.
 		const candidates: TabModel[] = [
 			{ id: 'codestral-latest', label: 'Codestral', provider: 'mistral', fim: true },
 			{ id: 'claude-haiku-5-5', label: 'Claude Haiku 5.5', provider: 'anthropic' },
@@ -61,15 +62,24 @@ export class TabCompletionProvider implements vscode.InlineCompletionItemProvide
 		for (const c of candidates) {
 			if (await this.config.getApiKey(c.provider)) { return c; }
 		}
+		const selected = this.config.selectedModel;
+		const configured = selected ? [selected, ...this.config.models.filter(m => m !== selected)] : this.config.models;
+		for (const model of configured) {
+			if (await this.config.hasKeyFor(model)) {
+				return { ...model, fim: model.provider === 'ollama' || (model.provider === 'mistral' && /codestral/i.test(model.id)) };
+			}
+		}
 		return undefined;
 	}
 
 	private async updateStatus(): Promise<void> {
 		const model = this.enabled ? await this.resolveModel() : undefined;
-		this.status.text = this.enabled && model ? '$(sparkle) Tab' : '$(circle-slash) Tab';
+		const editorEnabled = vscode.workspace.getConfiguration('editor').get<boolean>('inlineSuggest.enabled', true);
+		this.status.text = this.enabled && model && editorEnabled ? '$(sparkle) Tab' : '$(circle-slash) Tab';
 		this.status.tooltip = !this.enabled ? 'Product Tab is off. Click to turn it on.'
+			: !editorEnabled ? 'Editor inline suggestions are off. Enable editor.inlineSuggest.enabled to see Product Tab completions.'
 			: model ? `Product Tab: ${model.label}${this.lastError ? `\nLast error: ${this.lastError}` : ''}`
-				: 'Product Tab needs a model. Add a Mistral, Anthropic or Gemini key, or pick an Ollama model.';
+				: 'Product Tab needs a model. Set a provider API key or choose a local Ollama model. Click to set up.';
 		this.status.show();
 	}
 
@@ -87,12 +97,23 @@ export class TabCompletionProvider implements vscode.InlineCompletionItemProvide
 		], { title: 'Product Tab' });
 		if (pick?.id === 'toggle') { await this.toggle(); }
 		if (pick?.id === 'key') { await this.config.promptForApiKey(); this.updateStatus(); }
-		if (pick?.id === 'model') { await vscode.commands.executeCommand('workbench.action.openSettings', 'productAi.tab.model'); }
+		if (pick?.id === 'model') { await this.chooseModel(); }
+	}
+
+	private async chooseModel(): Promise<void> {
+		const choices = [
+			{ label: 'Auto', description: 'Use an available fast model or your configured model', model: { provider: 'auto' } },
+			...this.config.models.map(m => ({ label: m.label, description: `${m.provider} · ${m.id}`, model: { provider: m.provider, id: m.id, baseUrl: m.baseUrl } })),
+		];
+		const pick = await vscode.window.showQuickPick(choices, { title: 'Choose Product Tab Model', placeHolder: 'Select a model for code predictions' });
+		if (pick) {
+			await vscode.workspace.getConfiguration('productAi.tab').update('model', pick.model, vscode.ConfigurationTarget.Global);
+		}
 	}
 
 	async provideInlineCompletionItems(doc: vscode.TextDocument, pos: vscode.Position, ctx: vscode.InlineCompletionContext, token: vscode.CancellationToken)
 		: Promise<vscode.InlineCompletionItem[] | undefined> {
-		if (!this.enabled || doc.getText().length > 1_000_000) { return; }
+		if (!this.enabled || !vscode.workspace.getConfiguration('editor').get<boolean>('inlineSuggest.enabled', true) || doc.getText().length > 1_000_000) { return; }
 		const line = doc.lineAt(pos.line).text;
 		const restOfLine = line.slice(pos.character);
 		// Only complete at the end of a line or before closing characters.
@@ -113,7 +134,7 @@ export class TabCompletionProvider implements vscode.InlineCompletionItemProvide
 				if (token.isCancellationRequested) { return; }
 			}
 			const model = await this.resolveModel();
-			if (!model) { return; }
+			if (!model) { this.updateStatus(); return; }
 			const ac = new AbortController();
 			const sub = token.onCancellationRequested(() => ac.abort());
 			try {
